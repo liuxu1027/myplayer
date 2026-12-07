@@ -58,3 +58,18 @@ The upstream README explicitly warns that merely importing Gradle code is insuff
 ## Licensing
 
 mpv-android is MIT-licensed, while mpv and its dependencies have their own licenses and build options. Preserve upstream notices and publish the exact dependency/license inventory with releases. FFmpeg configuration can affect licensing obligations.
+
+
+## Stage 1: native core build workflow
+
+A separate GitHub Actions workflow now builds the pinned upstream native dependency stack for **arm64-v8a**:
+
+- Upstream source: `mpv-android/mpv-android`
+- Pinned upstream commit: `fdf74f6830c47dbaa8a22ac79726e8303f1db5af` (2026-09-17 build)
+- Android NDK and dependency revisions are taken from that pinned upstream commit.
+- Build command: `./buildall.sh --arch arm64 --only-deps`
+- Output artifact: `libmpv-arm64-v8a` containing the native library and header archive.
+
+Run it from **Actions → Build libmpv native libraries → Run workflow**. This workflow is intentionally separate from the MyPlayer APK workflow. The first successful run must be inspected to confirm the upstream build produces `prefix/arm64/lib/libmpv.so` and all required shared libraries before wiring them into `app/src/main/jniLibs/arm64-v8a/`.
+
+The native artifact is a build output only; the current MyPlayer APK still does not load or play through libmpv. JNI/MPVLib adaptation and runtime integration are the next steps after the native build is verified.
