@@ -221,6 +221,26 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                                 activeTool = null
                             }.padding(vertical = 12.dp)) { Text(option.first, color = Color.White) }
                         }
+                    } else if (tool == "更多控制") {
+                        listOf("循环", "定时", "AB重复", "截屏", "后台播放", "旋转屏幕", "切换左右手势").forEach { action ->
+                            Row(Modifier.fillMaxWidth().clickable {
+                                when (action) {
+                                    "循环" -> { loopEnabled = !loopEnabled; player.setProperty("loop-file", if (loopEnabled) "inf" else "no"); activeTool = null }
+                                    "定时" -> activeTool = "定时"
+                                    "AB重复" -> { if (abStart < 0f || abEnd >= 0f) { abStart = position; abEnd = -1f } else { abEnd = position.coerceAtLeast(abStart + 0.5f); player.setProperty("ab-loop-a", abStart.toString()); player.setProperty("ab-loop-b", abEnd.toString()); activeTool = null } }
+                                    "截屏" -> { player.command("screenshot"); activeTool = null }
+                                    "后台播放" -> { backgroundAudio = !backgroundAudio; player.setProperty("vid", if (backgroundAudio) "no" else "auto"); activeTool = null }
+                                    "旋转屏幕" -> { landscape = !landscape; activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; activeTool = null }
+                                    "切换左右手势" -> { leftHanded = !leftHanded; activeTool = null }
+                                }
+                            }.padding(vertical = 12.dp)) { Text(action, color = Color.White) }
+                        }
+                        if (abStart >= 0f) Text(if (abEnd < 0f) "A 点已设置，再点一次设置 B 点" else "AB 循环已启用", color = PlayerMuted, fontSize = 11.sp)
+                    } else if (tool == "定时") {
+                        listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
+                            Row(Modifier.fillMaxWidth().clickable { timerMinutes = mins; timerActive = true; activeTool = null }.padding(vertical = 12.dp)) { Text(mins.toString() + " 分钟后停止", color = Color.White) }
+                        }
+                        Row(Modifier.fillMaxWidth().clickable { timerActive = false; timerMinutes = 0; activeTool = null }.padding(vertical = 12.dp)) { Text("取消定时", color = Color.White) }
                     } else {
                         Row(Modifier.fillMaxWidth().clickable {
                             player.setPaused(true); playing = false; activeTool = null
