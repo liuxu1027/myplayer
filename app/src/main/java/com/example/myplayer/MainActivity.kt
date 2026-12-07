@@ -42,7 +42,7 @@ private fun MyPlayerApp(initialUri: String?) {
     var showUrlDialog by remember { mutableStateOf(false) }
 
     if (currentUri != null) {
-        PlayerPlaceholder(uri = currentUri!!, onBack = { currentUri = null })
+        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null })
     } else {
         Scaffold(containerColor = Bg, bottomBar = {
             NavigationBar(containerColor = Panel) {
