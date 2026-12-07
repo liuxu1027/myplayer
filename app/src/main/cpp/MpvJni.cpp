@@ -115,6 +115,17 @@ Java_com_example_myplayer_player_MpvPlayer_nativeSetProperty(JNIEnv *env, jobjec
 }
 
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeCommand(JNIEnv *env, jobject, jstring command) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !command) return;
+    const char *value = env->GetStringUTFChars(command, nullptr);
+    const char *args[] = {value, nullptr};
+    int result = mpv_command(g_mpv, args);
+    if (result < 0) LOGE("mpv command failed: %s", mpv_error_string(result));
+    env->ReleaseStringUTFChars(command, value);
+}
+
 static std::string nodeString(const mpv_node *node) {
     if (!node) return "";
     if (node->format == MPV_FORMAT_STRING && node->u.string) return node->u.string;
