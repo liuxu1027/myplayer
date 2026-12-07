@@ -3,7 +3,7 @@ package com.example.myplayer.player
 import android.content.Context
 import android.view.Surface
 
-/**
+data class MediaTrack(val id: String, val type: String, val title: String, val language: String, val selected: Boolean)\n\n/**
  * Thin JNI wrapper around the pinned libmpv build.
  * All media operations are issued on the UI/controller thread.
  */
@@ -21,6 +21,7 @@ class MpvPlayer {
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeLoad(uri: String)
     private external fun nativeSetProperty(name: String, value: String)
+    private external fun nativeGetTracks(): Array<String>
     private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSeek(seconds: Double)
     private external fun nativeGetDouble(property: String): Double
@@ -45,6 +46,15 @@ class MpvPlayer {
     }
 
     fun setProperty(name: String, value: String) { if (initialized) nativeSetProperty(name, value) }
+    fun tracks(): List<MediaTrack> {
+        if (!initialized) return emptyList()
+        return nativeGetTracks().toList().mapNotNull { row ->
+            val parts = row.split('|', limit = 5)
+            if (parts.size < 5) null else MediaTrack(
+                id = parts[0], type = parts[1], title = parts[2], language = parts[3], selected = parts[4] == "1"
+            )
+        }
+    }
 
     fun setPaused(paused: Boolean) {
         if (initialized) nativeSetPaused(paused)
