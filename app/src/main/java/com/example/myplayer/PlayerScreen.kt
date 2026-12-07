@@ -171,11 +171,15 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                         Text(formatTime(duration), color = Color.White, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (leftHanded) Arrangement.Start else Arrangement.SpaceEvenly) {
                         PlayerTool("字幕") { activeTool = "字幕" }
                         PlayerTool("音轨") { activeTool = "音轨" }
                         PlayerTool("倍速") { activeTool = "倍速" }
-                        PlayerTool("画面") { activeTool = "画面" }
+                        PlayerTool("画面比例") { activeTool = "画面" }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        PlayerTool("更多控制") { activeTool = "更多控制" }
+                        PlayerTool(if (leftHanded) "左手势" else "右手势") { leftHanded = !leftHanded }
                     }
                 }
             }
