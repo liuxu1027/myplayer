@@ -99,6 +99,19 @@ Java_com_example_myplayer_player_MpvPlayer_nativeLoad(JNIEnv *env, jobject, jstr
     env->ReleaseStringUTFChars(uri, value);
 }
 
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeSetProperty(JNIEnv *env, jobject, jstring name, jstring value) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !name || !value) return;
+    const char *property = env->GetStringUTFChars(name, nullptr);
+    const char *setting = env->GetStringUTFChars(value, nullptr);
+    int result = mpv_set_property_string(g_mpv, property, setting);
+    if (result < 0) LOGE("setting property %s failed: %s", property, mpv_error_string(result));
+    env->ReleaseStringUTFChars(name, property);
+    env->ReleaseStringUTFChars(value, setting);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeSetPaused(JNIEnv *, jobject, jboolean paused) {
     std::lock_guard<std::mutex> lock(g_mutex);
