@@ -1,11 +1,14 @@
 package com.example.myplayer
 
 import android.view.SurfaceHolder
+import android.content.pm.ActivityInfo
+import android.provider.OpenableColumns
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +32,8 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(uri: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val player = remember { MpvPlayer() }
+    val activity = context as? android.app.Activity
+    val displayName = remember(uri) { var n = uri.substringAfterLast('/').substringBefore('?'); runCatching { context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n } }; n.ifBlank { "媒体播放" } }
     BackHandler(enabled = true) { onBack() }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
@@ -37,6 +42,15 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
     var duration by remember { mutableFloatStateOf(0f) }
     var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var activeTool by remember { mutableStateOf<String?>(null) }
+    var landscape by remember { mutableStateOf(false) }
+    var loopEnabled by remember { mutableStateOf(false) }
+    var abStart by remember { mutableFloatStateOf(-1f) }
+    var abEnd by remember { mutableFloatStateOf(-1f) }
+    var timerMinutes by remember { mutableIntStateOf(0) }
+    var timerActive by remember { mutableStateOf(false) }
+    var leftHanded by remember { mutableStateOf(false) }
+    var backgroundAudio by remember { mutableStateOf(false) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(player, uri) {
         ready = player.initialize(context)
@@ -51,7 +65,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             else if (audioMode == "original") player.setProperty("audio-channels", "auto")
             player.play(uri)
         }
-        onDispose { player.release() }
+        onDispose { player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
     LaunchedEffect(ready) {
@@ -71,6 +85,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             controlsVisible = false
         }
     }
+
+    LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0 } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
