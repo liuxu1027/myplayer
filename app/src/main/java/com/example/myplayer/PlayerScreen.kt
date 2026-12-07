@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.myplayer.player.MpvPlayer
+import com.example.myplayer.player.MediaTrack
 import kotlinx.coroutines.delay
 
 @Composable
@@ -33,6 +34,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
     var controlsVisible by remember { mutableStateOf(true) }
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
+    var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
+    var activeTool by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(player, uri) {
         ready = player.initialize(context)
@@ -56,7 +59,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             val p = player.timePosition()
             if (d > 0.0) duration = d.toFloat()
             if (p >= 0.0) position = p.toFloat().coerceAtMost(duration)
-            delay(500)
+            tracks = player.tracks()
+            delay(1000)
         }
     }
 
@@ -101,7 +105,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                         Text("正在播放", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(uri.substringAfterLast('/').take(48), color = Color.LightGray, fontSize = 11.sp, maxLines = 1)
                     }
-                    Text("⋮", color = Color.White, fontSize = 25.sp)
+                    Text("⋮", color = Color.White, fontSize = 25.sp, modifier = Modifier.clickable { activeTool = "播放菜单" }.padding(8.dp))
                 }
 
                 Spacer(Modifier.weight(1f))
@@ -151,21 +155,73 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        PlayerTool("字幕")
-                        PlayerTool("音轨")
-                        PlayerTool("倍速")
-                        PlayerTool("画面")
+                        PlayerTool("字幕") { activeTool = "字幕" }
+                        PlayerTool("音轨") { activeTool = "音轨" }
+                        PlayerTool("倍速") { activeTool = "倍速" }
+                        PlayerTool("画面") { activeTool = "画面" }
                     }
                 }
             }
         }
     }
+
+    activeTool?.let { tool ->
+        val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
+        val options = when (tool) {
+            "倍速" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
+            "画面" -> listOf("自动" to "no", "16:9" to "16:9", "4:3" to "4:3")
+            else -> emptyList()
+        }
+        AlertDialog(
+            onDismissRequest = { activeTool = null },
+            title = { Text(tool) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    if (tool == "字幕" || tool == "音轨") {
+                        val property = if (tool == "字幕") "sid" else "aid"
+                        Row(Modifier.fillMaxWidth().clickable {
+                            player.setProperty(property, "no"); activeTool = null
+                        }.padding(vertical = 12.dp)) {
+                            Text(if (tool == "字幕") "关闭字幕" else "自动选择音轨", color = Color.White)
+                        }
+                        if (available.isEmpty()) Text("当前媒体没有可用轨道", color = Muted)
+                        available.forEach { track ->
+                            val title = (if (track.title.isNotBlank()) track.title else track.language.ifBlank { "轨道" }) + " · #" + track.id + if (track.selected) " ✓" else ""
+                            Row(Modifier.fillMaxWidth().clickable {
+                                player.setProperty(property, track.id); activeTool = null
+                            }.padding(vertical = 12.dp)) {
+                                Text(title, color = if (track.selected) Accent else Color.White)
+                            }
+                        }
+                    } else if (tool == "倍速" || tool == "画面") {
+                        options.forEach { option ->
+                            Row(Modifier.fillMaxWidth().clickable {
+                                player.setProperty(if (tool == "倍速") "speed" else "video-aspect-override", option.second)
+                                activeTool = null
+                            }.padding(vertical = 12.dp)) { Text(option.first, color = Color.White) }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth().clickable {
+                            player.setPaused(true); playing = false; activeTool = null
+                        }.padding(vertical = 12.dp)) { Text("暂停播放", color = Color.White) }
+                        Row(Modifier.fillMaxWidth().clickable {
+                            player.setPaused(false); playing = true; activeTool = null
+                        }.padding(vertical = 12.dp)) { Text("继续播放", color = Color.White) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { activeTool = null }) { Text("关闭") } },
+            containerColor = Color(0xFF151D26),
+            titleContentColor = Color.White,
+            textContentColor = Muted
+        )
+    }
 }
 
 @Composable
-private fun PlayerTool(label: String) {
+private fun PlayerTool(label: String, onClick: () -> Unit) {
     Text(label, color = Color.White.copy(alpha = .9f), fontSize = 12.sp,
-        modifier = Modifier.clickable { }.padding(horizontal = 8.dp, vertical = 8.dp))
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp))
 }
 
 private fun formatTime(seconds: Float): String {
