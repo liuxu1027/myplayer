@@ -39,6 +39,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val player = remember { MpvPlayer() }
     val activity = context as? android.app.Activity
+    val pipMode = (activity as? MainActivity)?.pipMode ?: false
     val displayName = remember(uri) { var n = uri.substringAfterLast('/').substringBefore('?'); runCatching { context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n } }; n.ifBlank { "媒体播放" } }
     BackHandler(enabled = true) { onBack() }
     var ready by remember { mutableStateOf(false) }
@@ -178,7 +179,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             }
         )
 
-        if (controlsVisible) {
+        if (controlsVisible && !pipMode) {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth()
@@ -260,7 +261,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
         }
     }
 
-    activeTool?.let { tool ->
+    if (!pipMode) activeTool?.let { tool ->
         val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
         val options = when (tool) {
             "倍速" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
