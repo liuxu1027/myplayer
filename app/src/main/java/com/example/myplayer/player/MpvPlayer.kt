@@ -3,7 +3,9 @@ package com.example.myplayer.player
 import android.content.Context
 import android.view.Surface
 
-data class MediaTrack(val id: String, val type: String, val title: String, val language: String, val selected: Boolean)\n\n/**
+data class MediaTrack(val id: String, val type: String, val title: String, val language: String, val selected: Boolean)
+
+/**
  * Thin JNI wrapper around the pinned libmpv build.
  * All media operations are issued on the UI/controller thread.
  */
