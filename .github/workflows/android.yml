@@ -13,6 +13,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,12 +31,14 @@ jobs:
         with:
           gradle-version: 8.9
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      # GitHub's ubuntu-24.04 runner image already includes Android SDK
+      # platforms and build-tools. Avoid invoking sdkmanager here because
+      # setup-android's sdkmanager bootstrap is the current failure point.
+      - name: Verify Android SDK
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+          echo "Android SDK 35 and Build Tools 35.0.0 are available."
 
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
