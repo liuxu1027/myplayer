@@ -3,14 +3,21 @@ package com.example.myplayer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.myplayer.player.MpvPlayer
 import kotlinx.coroutines.delay
@@ -21,6 +28,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
     val player = remember { MpvPlayer() }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(true) }
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
 
@@ -40,17 +48,18 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = onBack) { Text("‹ 返回") }
-            Text("MyPlayer", color = Color.White)
+    LaunchedEffect(controlsVisible, playing) {
+        if (controlsVisible && playing) {
+            delay(4500)
+            controlsVisible = false
         }
+    }
 
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                detectTapGestures(onTap = { controlsVisible = !controlsVisible })
+            },
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -66,42 +75,85 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             }
         )
 
-        if (!ready) {
-            Text("libmpv 初始化失败，请查看运行日志。", color = Color.Red, modifier = Modifier.padding(12.dp))
-        }
-
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Slider(
-                value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
-                onValueChange = { position = it },
-                onValueChangeFinished = { player.seekTo(position.toDouble()) },
-                valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
-                enabled = ready && duration > 0f
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(formatTime(position), color = Color.LightGray)
-                TextButton(
-                    enabled = ready,
-                    onClick = {
-                        playing = !playing
-                        player.setPaused(!playing)
+        if (controlsVisible) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .78f), Color.Transparent)))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("‹", color = Color.White, fontSize = 32.sp,
+                        modifier = Modifier.clickable { onBack() }.padding(end = 14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("正在播放", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(uri.substringAfterLast('/').take(48), color = Color.LightGray, fontSize = 11.sp, maxLines = 1)
                     }
-                ) { Text(if (playing) "暂停" else "播放") }
-                Text(formatTime(duration), color = Color.LightGray)
+                    Text("⋮", color = Color.White, fontSize = 25.sp)
+                }
+
+                Spacer(Modifier.weight(1f))
+                if (!ready) {
+                    Text("libmpv 初始化失败，请检查运行日志", color = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally).padding(12.dp))
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("−10", color = Color.White, fontSize = 13.sp, modifier = Modifier.clickable { player.seekTo((position - 10f).coerceAtLeast(0f).toDouble()) }.padding(16.dp))
+                        Box(
+                            Modifier.size(58.dp).background(Color.White.copy(alpha = .18f), CircleShape)
+                                .clickable {
+                                    playing = !playing
+                                    player.setPaused(!playing)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(if (playing) "Ⅱ" else "▶", color = Color.White, fontSize = 24.sp)
+                        }
+                        Text("+10", color = Color.White, fontSize = 13.sp, modifier = Modifier.clickable { player.seekTo((position + 10f).coerceAtMost(duration).toDouble()) }.padding(16.dp))
+                    }
+                }
+
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .88f))))
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                ) {
+                    Slider(
+                        value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
+                        onValueChange = { position = it },
+                        onValueChangeFinished = { player.seekTo(position.toDouble()) },
+                        valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
+                        enabled = ready && duration > 0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color(0xFF83DCCB),
+                            inactiveTrackColor = Color.White.copy(alpha = .28f)
+                        )
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatTime(position), color = Color.White, fontSize = 11.sp)
+                        Text(formatTime(duration), color = Color.White, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        PlayerTool("字幕")
+                        PlayerTool("音轨")
+                        PlayerTool("倍速")
+                        PlayerTool("画面")
+                    }
+                }
             }
         }
-        Text(
-            uri,
-            color = Color.Gray,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-        )
     }
+}
+
+@Composable
+private fun PlayerTool(label: String) {
+    Text(label, color = Color.White.copy(alpha = .9f), fontSize = 12.sp,
+        modifier = Modifier.clickable { }.padding(horizontal = 8.dp, vertical = 8.dp))
 }
 
 private fun formatTime(seconds: Float): String {
