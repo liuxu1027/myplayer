@@ -87,7 +87,17 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
         onDispose { player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
-    LaunchedEffect(ready) {
+    LaunchedEffect(ready, uri) {
+        if (ready) {
+            val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+            if (recent.getString("uri", null) == uri) {
+                val resumeAt = recent.getFloat("position", 0f)
+                if (resumeAt > 5f) {
+                    delay(900)
+                    player.seekTo(resumeAt.toDouble())
+                }
+            }
+        }
         while (ready) {
             val d = player.duration()
             val p = player.timePosition()
