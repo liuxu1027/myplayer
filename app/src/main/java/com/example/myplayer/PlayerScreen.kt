@@ -36,7 +36,17 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
 
     DisposableEffect(player, uri) {
         ready = player.initialize(context)
-        if (ready) player.play(uri)
+        if (ready) {
+            val prefs = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
+            player.setProperty("hwdec", prefs.getString("hwdec", "auto-safe") ?: "auto-safe")
+            player.setProperty("sub-scale", prefs.getString("sub-scale", "1.0") ?: "1.0")
+            player.setProperty("speed", prefs.getString("speed", "1.0") ?: "1.0")
+            player.setProperty("video-aspect-override", prefs.getString("video-aspect-override", "no") ?: "no")
+            val audioMode = prefs.getString("audio-channel", "auto") ?: "auto"
+            if (audioMode == "stereo") player.setProperty("audio-channels", "stereo")
+            else if (audioMode == "original") player.setProperty("audio-channels", "auto")
+            player.play(uri)
+        }
         onDispose { player.release() }
     }
 
