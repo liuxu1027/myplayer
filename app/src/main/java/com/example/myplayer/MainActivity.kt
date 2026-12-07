@@ -125,8 +125,9 @@ private fun MyPlayerApp(initialUri: String?) {
                     onPlayDemo = { currentUri = it }
                 )
                 "文件" -> FileSection(
-                    modifier = Modifier.padding(padding),
-                    onPick = openVideoPicker
+                    modifier = Modifier.padding(padding), media = library, status = scanMessage,
+                    onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) { library = scanMediaLibrary(context); scanMessage = "已扫描 " + library.size + " 个媒体文件" } else permissionLauncher.launch(mediaPermissions) },
+                    onPick = openVideoPicker, onPlay = { currentUri = it }
                 )
                 "设置" -> SettingsSection(
                     modifier = Modifier.padding(padding),
@@ -354,20 +355,92 @@ private fun SourceCard(title: String, subtitle: String, icon: String, modifier: 
 }
 
 @Composable
-private fun FileSection(modifier: Modifier = Modifier, onPick: () -> Unit) {
-    Column(
-        modifier.fillMaxSize().background(Bg).padding(22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("媒体文件", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text("从设备中选择要播放的视频或音频", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onPick) { Text("选择本地文件") }
-        Spacer(Modifier.height(12.dp))
-        Text("支持通过 Android 系统文件选择器打开文件，无需申请存储权限。", color = Muted, fontSize = 11.sp)
+private fun FileSection(
+    modifier: Modifier = Modifier, media: List<LibraryMedia>, status: String,
+    onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit
+) {
+    var filter by remember { mutableStateOf("全部") }
+    val folders = media.groupBy { it.folder.ifBlank { "未知文件夹" } }.toSortedMap()
+    val shown = media.filter { if (filter == "视频") it.mime.startsWith("video/") else if (filter == "音频") it.mime.startsWith("audio/") else true }
+    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("媒体文件", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text(status, color = Muted, fontSize = 11.sp)
+            }
+            Text("扫描", color = Accent, modifier = Modifier.clickable { onScan() }.padding(10.dp))
+            Text("＋", color = Accent, fontSize = 23.sp, modifier = Modifier.clickable { onPick() }.padding(8.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("全部", "视频", "音频").forEach { FilterChip(selected = filter == it, onClick = { filter = it }, label = { Text(it) }) }
+        }
+        if (shown.isEmpty()) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text("尚未发现媒体文件", color = Color.White, fontSize = 18.sp)
+                Text("允许访问媒体后会自动扫描设备中的视频和音频。", color = Muted, fontSize = 12.sp)
+                Button(onClick = onScan) { Text("重新扫描") }
+                TextButton(onClick = onPick) { Text("从文件管理器添加") }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                folders.forEach { entry ->
+                    val filtered = entry.value.filter { it in shown }
+                    if (filtered.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("▣", color = Accent); Spacer(Modifier.width(8.dp))
+                            Text(entry.key, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(filtered.size.toString() + " 项", color = Muted, fontSize = 11.sp)
+                        }
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(horizontal = 12.dp)) {
+                            filtered.forEachIndexed { index, item ->
+                                Row(Modifier.fillMaxWidth().clickable { onPlay(item.uri) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (item.mime.startsWith("audio/")) "♫" else "▶", color = Accent, modifier = Modifier.width(34.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(if (item.mime.startsWith("audio/")) "音频" else "视频", color = Muted, fontSize = 10.sp)
+                                    }
+                                    Text(formatMediaDuration(item.duration), color = Muted, fontSize = 10.sp)
+                                }
+                                if (index != filtered.lastIndex) HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+private fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
+    val result = mutableListOf<LibraryMedia>()
+    val collection = MediaStore.Files.getContentUri("external")
+    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE)
+    val selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=? OR " + MediaStore.Files.FileColumns.MEDIA_TYPE + "=?"
+    val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO.toString())
+    runCatching {
+        context.contentResolver.query(collection, projection, selection, args, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            val pathCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            val durationCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val name = cursor.getString(nameCol) ?: "未命名媒体"
+                val mime = cursor.getString(mimeCol) ?: ""
+                val folder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
+                val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                val uri = android.content.ContentUris.withAppendedId(collection, id).toString()
+                result.add(LibraryMedia(uri, name, folder, mime, duration))
+            }
+        }
+    }
+    return result
+}
+
+private fun formatMediaDuration(ms: Long): String {
+    val seconds = ms / 1000
+    return "%02d:%02d".format(seconds / 60, seconds % 60)
 }
 
 @Composable
