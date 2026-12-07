@@ -3,6 +3,8 @@ package com.example.myplayer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -54,6 +56,11 @@ private fun MyPlayerApp(initialUri: String?) {
     var currentUri by remember { mutableStateOf(initialUri) }
     var showUrlDialog by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
+    var selectedSetting by remember { mutableStateOf<String?>(null) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { currentUri = it.toString() }
+    }
+    val openVideoPicker = { filePicker.launch(arrayOf("video/*", "audio/*")) }
 
     if (currentUri != null) {
         PlayerScreen(uri = currentUri!!, onBack = { currentUri = null })
@@ -95,24 +102,16 @@ private fun MyPlayerApp(initialUri: String?) {
                 "首页" -> HomeScreen(
                     modifier = Modifier.padding(padding),
                     onOpenUrl = { showUrlDialog = true },
-                    onOpenLocal = { selectedTab = "文件" },
+                    onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
                     onPlayDemo = { currentUri = it }
                 )
-                "文件" -> SimpleSection(
+                "文件" -> FileSection(
                     modifier = Modifier.padding(padding),
-                    title = "媒体文件",
-                    subtitle = "浏览设备中的视频文件",
-                    message = "下一步将接入 Android 文件选择器与媒体库扫描。",
-                    action = "选择视频",
-                    onAction = { showUrlDialog = false }
+                    onPick = openVideoPicker
                 )
-                "设置" -> SimpleSection(
+                "设置" -> SettingsSection(
                     modifier = Modifier.padding(padding),
-                    title = "播放设置",
-                    subtitle = "按自己的习惯调整播放器",
-                    message = "硬件解码、字幕样式、音轨、倍速和 mpv.conf 等选项将在后续接入。",
-                    action = "了解播放功能",
-                    onAction = {}
+                    onSelect = { selectedSetting = it }
                 )
                 else -> HomeScreen(
                     modifier = Modifier.padding(padding),
@@ -122,6 +121,18 @@ private fun MyPlayerApp(initialUri: String?) {
                 )
             }
         }
+    }
+
+    selectedSetting?.let { setting ->
+        AlertDialog(
+            onDismissRequest = { selectedSetting = null },
+            title = { Text(setting) },
+            text = { Text("此项设置界面尚未接入，后续会连接到 libmpv 的实际播放参数。") },
+            confirmButton = { TextButton(onClick = { selectedSetting = null }) { Text("知道了") } },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Muted
+        )
     }
 
     if (showUrlDialog) {
@@ -289,25 +300,43 @@ private fun SourceCard(title: String, subtitle: String, icon: String, modifier: 
 }
 
 @Composable
-private fun SimpleSection(
-    modifier: Modifier,
-    title: String,
-    subtitle: String,
-    message: String,
-    action: String,
-    onAction: () -> Unit
-) {
+private fun FileSection(modifier: Modifier = Modifier, onPick: () -> Unit) {
     Column(
         modifier.fillMaxSize().background(Bg).padding(22.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("媒体文件", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
-        Text(subtitle, color = Accent, fontSize = 14.sp)
-        Spacer(Modifier.height(18.dp))
-        Text(message, color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
-        Spacer(Modifier.height(18.dp))
-        OutlinedButton(onClick = onAction) { Text(action) }
+        Text("从设备中选择要播放的视频或音频", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onPick) { Text("选择本地文件") }
+        Spacer(Modifier.height(12.dp))
+        Text("支持通过 Android 系统文件选择器打开文件，无需申请存储权限。", color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun SettingsSection(modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+    Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
+        Text("播放设置", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text("播放器偏好与高级选项", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(22.dp))
+        listOf("解码方式" to "硬件解码 / 软件解码", "字幕设置" to "字幕轨道与显示样式", "音频设置" to "音轨与音频输出", "播放速度" to "默认倍速", "高级设置" to "mpv.conf 参数").forEach { item ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
+                    .clickable { onSelect(item.first) }.padding(17.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.first, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(item.second, color = Muted, fontSize = 11.sp)
+                }
+                Text("›", color = Accent, fontSize = 24.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
     }
 }
