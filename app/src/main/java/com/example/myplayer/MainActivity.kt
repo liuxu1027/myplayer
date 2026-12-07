@@ -5,30 +5,42 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Bg = Color(0xFF101318)
-private val Panel = Color(0xFF1B222B)
-private val Accent = Color(0xFF72D5C2)
+private val Bg = Color(0xFF0B1016)
+private val Panel = Color(0xFF151D26)
+private val PanelSoft = Color(0xFF1C2732)
+private val Accent = Color(0xFF83DCCB)
+private val Muted = Color(0xFF9AA8B5)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val incoming = intent?.dataString
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Accent, background = Bg, surface = Panel,
-                onBackground = Color.White, onSurface = Color.White
-            )) {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Accent,
+                    background = Bg,
+                    surface = Panel,
+                    onBackground = Color.White,
+                    onSurface = Color.White
+                )
+            ) {
                 MyPlayerApp(initialUri = incoming)
             }
         }
@@ -40,115 +52,261 @@ private fun MyPlayerApp(initialUri: String?) {
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
     var showUrlDialog by remember { mutableStateOf(false) }
+    var url by remember { mutableStateOf("") }
 
     if (currentUri != null) {
         PlayerScreen(uri = currentUri!!, onBack = { currentUri = null })
     } else {
-        Scaffold(containerColor = Bg, bottomBar = {
-            NavigationBar(containerColor = Panel) {
-                listOf("首页", "文件", "网络", "设置").forEach { tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = {
-                            selectedTab = tab
-                            if (tab == "网络") showUrlDialog = true
-                        },
-                        icon = { Text(when(tab) { "首页" -> "⌂"; "文件" -> "▤"; "网络" -> "↗"; else -> "⚙" }) },
-                        label = { Text(tab) }
-                    )
+        Scaffold(
+            containerColor = Bg,
+            bottomBar = {
+                NavigationBar(
+                    containerColor = Color(0xFF101820),
+                    contentColor = Color.White
+                ) {
+                    listOf("首页", "文件", "网络", "设置").forEach { tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == tab,
+                            onClick = {
+                                selectedTab = tab
+                                if (tab == "网络") showUrlDialog = true
+                            },
+                            icon = {
+                                Text(
+                                    when (tab) { "首页" -> "⌂"; "文件" -> "▤"; "网络" -> "↗"; else -> "⚙" },
+                                    fontSize = 20.sp
+                                )
+                            },
+                            label = { Text(tab) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Accent,
+                                selectedTextColor = Accent,
+                                indicatorColor = Accent.copy(alpha = 0.13f),
+                                unselectedIconColor = Muted,
+                                unselectedTextColor = Muted
+                            )
+                        )
+                    }
                 }
             }
-        }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(18.dp)) {
-                Text("MyPlayer", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text("媒体库  ·  专业播放", color = Accent, fontSize = 13.sp)
-                Spacer(Modifier.height(22.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FeatureCard("本地视频", "扫描设备中的视频", Modifier.weight(1f)) { selectedTab = "文件" }
-                    FeatureCard("打开网络", "输入媒体 URL", Modifier.weight(1f)) { showUrlDialog = true }
-                }
-                Spacer(Modifier.height(22.dp))
-                Text("最近播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    Modifier.fillMaxWidth().height(150.dp)
-                        .background(Panel, RoundedCornerShape(18.dp))
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("播放记录将在接入媒体库后显示", color = Color.LightGray)
-                }
-                Spacer(Modifier.height(22.dp))
-                Text("专业功能", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(10.dp))
-                listOf("硬件 / 软件解码", "字幕与多音轨", "播放速度与画面比例", "mpv.conf 高级参数").forEach {
-                    Text("•  $it", color = Color(0xFFD0D6DE), modifier = Modifier.padding(vertical = 6.dp))
-                }
-                if (selectedTab == "文件") {
-                    Spacer(Modifier.height(12.dp))
-                    Text("文件浏览器将在下一阶段接入 Android SAF。", color = Color.LightGray)
-                }
-                if (selectedTab == "设置") {
-                    Spacer(Modifier.height(12.dp))
-                    Text("高级播放设置将在 libmpv 接入后启用。", color = Color.LightGray)
-                }
+        ) { padding ->
+            when (selectedTab) {
+                "首页" -> HomeScreen(
+                    modifier = Modifier.padding(padding),
+                    onOpenUrl = { showUrlDialog = true },
+                    onOpenLocal = { selectedTab = "文件" },
+                    onPlayDemo = { currentUri = it }
+                )
+                "文件" -> SimpleSection(
+                    modifier = Modifier.padding(padding),
+                    title = "媒体文件",
+                    subtitle = "浏览设备中的视频文件",
+                    message = "下一步将接入 Android 文件选择器与媒体库扫描。",
+                    action = "选择视频",
+                    onAction = { showUrlDialog = false }
+                )
+                "设置" -> SimpleSection(
+                    modifier = Modifier.padding(padding),
+                    title = "播放设置",
+                    subtitle = "按自己的习惯调整播放器",
+                    message = "硬件解码、字幕样式、音轨、倍速和 mpv.conf 等选项将在后续接入。",
+                    action = "了解播放功能",
+                    onAction = {}
+                )
+                else -> HomeScreen(
+                    modifier = Modifier.padding(padding),
+                    onOpenUrl = { showUrlDialog = true },
+                    onOpenLocal = { selectedTab = "文件" },
+                    onPlayDemo = { currentUri = it }
+                )
             }
         }
     }
 
     if (showUrlDialog) {
-        var url by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showUrlDialog = false },
             title = { Text("打开网络媒体") },
             text = {
                 OutlinedTextField(
-                    value = url, onValueChange = { url = it },
-                    label = { Text("HTTP / HTTPS / FTP URL") },
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("HTTP / HTTPS / FTP 地址") },
+                    placeholder = { Text("https://example.com/video.mp4") },
                     singleLine = true
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("ftp://")) {
-                        currentUri = url
+                    val value = url.trim()
+                    if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ftp://")) {
+                        currentUri = value
                         showUrlDialog = false
                     }
-                }) { Text("打开") }
+                }) { Text("播放") }
             },
-            dismissButton = { TextButton(onClick = { showUrlDialog = false }) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = { showUrlDialog = false }) { Text("取消") }
+            },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Muted
         )
     }
 }
 
 @Composable
-private fun FeatureCard(title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
+private fun HomeScreen(
+    modifier: Modifier = Modifier,
+    onOpenUrl: () -> Unit,
+    onOpenLocal: () -> Unit,
+    onPlayDemo: (String) -> Unit
+) {
     Column(
-        modifier.background(Panel, RoundedCornerShape(18.dp)).clickable { onClick() }.padding(14.dp)
+        modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 24.dp)
     ) {
-        Text(title, color = Color.White, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
-        Text(subtitle, color = Color.LightGray, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("MyPlayer", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+                Text("让每一部影片，都有自己的空间", color = Muted, fontSize = 12.sp)
+            }
+            Box(
+                Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
+                    .background(Brush.linearGradient(listOf(Accent, Color(0xFF397E82)))),
+                contentAlignment = Alignment.Center
+            ) { Text("M", color = Bg, fontSize = 23.sp, fontWeight = FontWeight.Black) }
+        }
+
+        Spacer(Modifier.height(26.dp))
+        Text("继续播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF263C48), Color(0xFF18232D), Panel)))
+                .clickable { onOpenLocal() }.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PosterArt("NATURE", Modifier.width(104.dp).height(126.dp), 0)
+            Spacer(Modifier.width(15.dp))
+            Column(Modifier.weight(1f)) {
+                Text("媒体库尚未建立", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(5.dp))
+                Text("选择本地视频，或打开网络媒体开始播放。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = .14f)))
+                Spacer(Modifier.height(12.dp))
+                Text("浏览媒体  →", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Spacer(Modifier.height(25.dp))
+        Text("媒体来源", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            SourceCard("本地视频", "设备与文件夹", "▤", Modifier.weight(1f), onOpenLocal)
+            SourceCard("网络播放", "HTTP · HTTPS · FTP", "↗", Modifier.weight(1f), onOpenUrl)
+        }
+
+        Spacer(Modifier.height(26.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("媒体空间", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("探索你的影片", color = Muted, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            PosterItem("CINEMATIC", "电影与长片", 0) { onOpenLocal() }
+            PosterItem("SERIES", "剧集与连续播放", 1) { onOpenLocal() }
+            PosterItem("DOCUMENTARY", "纪录片", 2) { onOpenLocal() }
+        }
+
+        Spacer(Modifier.height(25.dp))
+        Text("专业播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(horizontal = 16.dp)
+        ) {
+            listOf(
+                "◈" to "硬件 / 软件解码",
+                "▤" to "字幕与多音轨",
+                "◷" to "播放速度与画面比例",
+                "⌘" to "mpv.conf 高级参数"
+            ).forEachIndexed { index, item ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.first, color = Accent, fontSize = 17.sp, modifier = Modifier.width(34.dp))
+                    Text(item.second, color = Color(0xFFD9E1E8), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("›", color = Muted, fontSize = 22.sp)
+                }
+                if (index != 3) HorizontalDivider(color = Color.White.copy(alpha = .06f))
+            }
+        }
     }
 }
 
 @Composable
-private fun PlayerPlaceholder(uri: String, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("‹ 返回", color = Accent, modifier = Modifier.clickable { onBack() })
-            Spacer(Modifier.width(18.dp))
-            Text("正在准备播放", color = Color.White, fontWeight = FontWeight.Bold)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("MPV 引擎尚未接入", color = Color.White, fontSize = 20.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(uri, color = Color.LightGray, fontSize = 11.sp)
-                Spacer(Modifier.height(12.dp))
-                Text("当前是 UI / CI 起始骨架，不会实际解码视频。", color = Accent, fontSize = 12.sp)
-            }
-        }
-        Text("播放控制 · 字幕 · 音轨 · 倍速", color = Color.LightGray, modifier = Modifier.padding(18.dp))
+private fun PosterItem(label: String, title: String, variant: Int, onClick: () -> Unit) {
+    Column(Modifier.width(142.dp).clickable { onClick() }) {
+        PosterArt(label, Modifier.fillMaxWidth().height(178.dp), variant)
+        Spacer(Modifier.height(8.dp))
+        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text("等待添加内容", color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun PosterArt(label: String, modifier: Modifier, variant: Int) {
+    val palettes = listOf(
+        listOf(Color(0xFF456B70), Color(0xFF172D3A), Color(0xFF101820)),
+        listOf(Color(0xFF8A7058), Color(0xFF3A3540), Color(0xFF171B24)),
+        listOf(Color(0xFF526B80), Color(0xFF26384B), Color(0xFF111923))
+    )
+    Box(
+        modifier.clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(palettes[variant % palettes.size])),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(.48f).align(Alignment.BottomCenter)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .42f)))))
+        Text(label, color = Color.White.copy(alpha = .88f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+    }
+}
+
+@Composable
+private fun SourceCard(title: String, subtitle: String, icon: String, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(18.dp)).background(Panel).clickable { onClick() }.padding(15.dp)
+    ) {
+        Text(icon, color = Accent, fontSize = 24.sp)
+        Spacer(Modifier.height(14.dp))
+        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(subtitle, color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SimpleSection(
+    modifier: Modifier,
+    title: String,
+    subtitle: String,
+    message: String,
+    action: String,
+    onAction: () -> Unit
+) {
+    Column(
+        modifier.fillMaxSize().background(Bg).padding(22.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(subtitle, color = Accent, fontSize = 14.sp)
+        Spacer(Modifier.height(18.dp))
+        Text(message, color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
+        Spacer(Modifier.height(18.dp))
+        OutlinedButton(onClick = onAction) { Text(action) }
     }
 }
