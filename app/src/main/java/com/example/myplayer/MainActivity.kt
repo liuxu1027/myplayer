@@ -413,12 +413,15 @@ private fun FileSection(
     onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit
 ) {
     var filter by remember { mutableStateOf("全部") }
+    var expandedFolders by remember(media) { mutableStateOf<Set<String>>(emptySet()) }
     val grouped = remember(media, filter) {
         media.asSequence()
             .filter { item ->
                 when (filter) {
                     "视频" -> item.mime.startsWith("video/")
                     "音频" -> item.mime.startsWith("audio/")
+                    "电影" -> item.mime.startsWith("video/") && item.duration >= 3_600_000L
+                    "电视剧" -> item.mime.startsWith("video/") && item.duration in 1 until 3_600_000L
                     else -> true
                 }
             }
@@ -436,7 +439,7 @@ private fun FileSection(
             Text("＋", color = Accent, fontSize = 23.sp, modifier = Modifier.clickable { onPick() }.padding(8.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("全部", "视频", "音频").forEach { value ->
+            listOf("全部", "视频", "音频", "电影", "电视剧").forEach { value ->
                 FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(value) })
             }
         }
@@ -459,16 +462,18 @@ private fun FileSection(
                 grouped.forEach { (folder, folderItems) ->
                     item(key = "folder:$folder") {
                         Row(
-                            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp),
+                            Modifier.fillMaxWidth().clickable {
+                                expandedFolders = if (folder in expandedFolders) expandedFolders - folder else expandedFolders + folder
+                            }.padding(top = 14.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("▣", color = Accent)
+                            Text(if (folder in expandedFolders) "▾" else "▸", color = Accent)
                             Spacer(Modifier.width(8.dp))
                             Text(folder, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${folderItems.size} 项", color = Muted, fontSize = 11.sp)
                         }
                     }
-                    items(folderItems, key = { it.uri }) { item ->
+                    if (folder in expandedFolders) items(folderItems, key = { it.uri }) { item ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
