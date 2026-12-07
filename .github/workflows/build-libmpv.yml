@@ -54,7 +54,7 @@ jobs:
       - name: Build arm64-v8a native dependencies and libmpv
         working-directory: upstream/mpv-android/buildscripts
         run: |
-          ./buildall.sh --arch arm64 --only-deps
+          ./buildall.sh --arch arm64 mpv
           echo "Built native libraries:"
           find prefix/arm64/lib -maxdepth 1 -type f \( -name '*.so' -o -name '*.so.*' \) -print | sort
           test -f prefix/arm64/lib/libmpv.so
