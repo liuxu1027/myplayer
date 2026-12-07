@@ -116,7 +116,7 @@ private fun MyPlayerApp(initialUri: String?) {
                 else -> HomeScreen(
                     modifier = Modifier.padding(padding),
                     onOpenUrl = { showUrlDialog = true },
-                    onOpenLocal = { selectedTab = "文件" },
+                    onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
                     onPlayDemo = { currentUri = it }
                 )
             }
