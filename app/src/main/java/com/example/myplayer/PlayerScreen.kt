@@ -2,6 +2,7 @@ package com.example.myplayer
 
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -26,6 +27,7 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(uri: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val player = remember { MpvPlayer() }
+    BackHandler(enabled = true) { onBack() }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
