@@ -128,3 +128,12 @@ Java_com_example_myplayer_player_MpvPlayer_nativeDestroy(JNIEnv *env, jobject) {
         g_context = nullptr;
     }
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeGetPaused(JNIEnv *, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv) return JNI_TRUE;
+    int value = 1;
+    int result = mpv_get_property(g_mpv, "pause", MPV_FORMAT_FLAG, &value);
+    return result < 0 ? JNI_TRUE : (value ? JNI_TRUE : JNI_FALSE);
+}
