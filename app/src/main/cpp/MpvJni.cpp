@@ -1,7 +1,9 @@
 #include <jni.h>
 #include <android/native_window_jni.h>
 #include <mpv/client.h>
+extern "C" {
 #include <libavcodec/jni.h>
+}
 #include <android/log.h>
 #include <mutex>
 #include <clocale>
