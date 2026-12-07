@@ -59,7 +59,13 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
         ready = player.initialize(context)
         if (ready) {
             val prefs = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
-            player.setProperty("hwdec", prefs.getString("hwdec", "auto-safe") ?: "auto-safe")
+            // MKV/WebM files can contain codecs or profiles that trigger device-specific
+            // MediaCodec failures on some Android devices. Use FFmpeg software decoding
+            // for these containers; keep the user's selected decoder for other formats.
+            val container = displayName.substringAfterLast('.', "").lowercase()
+            val configuredHwdec = prefs.getString("hwdec", "auto-safe") ?: "auto-safe"
+            val effectiveHwdec = if (container == "mkv" || container == "webm") "no" else configuredHwdec
+            player.setProperty("hwdec", effectiveHwdec)
             player.setProperty("sub-scale", prefs.getString("sub-scale", "1.0") ?: "1.0")
             player.setProperty("speed", prefs.getString("speed", "1.0") ?: "1.0")
             player.setProperty("video-aspect-override", prefs.getString("video-aspect-override", "no") ?: "no")
