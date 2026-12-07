@@ -107,7 +107,10 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                         onHorizontalDrag = { _, amount -> dragOffset += amount / size.width * 60f }
                     )
                 }
-                .pointerInput(Unit) { detectTapGestures(onTap = { controlsVisible = !controlsVisible }) },
+                .pointerInput(Unit) { detectTapGestures(onTap = { controlsVisible = !controlsVisible }, onDoubleTap = {
+                    playing = !playing
+                    player.setPaused(!playing)
+                }) },
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -209,7 +212,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
         val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
         val options = when (tool) {
             "倍速" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
-            "画面" -> listOf("自动" to "no", "16:9" to "16:9", "4:3" to "4:3")
+            "画面" -> listOf("保持原始比例" to "no", "放大 1.25×" to "zoom:0.3219", "放大 1.5×" to "zoom:0.585", "放大 2×" to "zoom:1.0", "缩小 0.75×" to "zoom:-0.415", "恢复默认缩放" to "zoom:0")
             else -> emptyList()
         }
         AlertDialog(
@@ -236,7 +239,13 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                     } else if (tool == "倍速" || tool == "画面") {
                         options.forEach { option ->
                             Row(Modifier.fillMaxWidth().clickable {
-                                player.setProperty(if (tool == "倍速") "speed" else "video-aspect-override", option.second)
+                                if (tool == "倍速") {
+                                    player.setProperty("speed", option.second)
+                                } else if (option.second.startsWith("zoom:")) {
+                                    player.setProperty("video-zoom", option.second.substringAfter(':'))
+                                } else {
+                                    player.setProperty("video-aspect-override", "no")
+                                }
                                 activeTool = null
                             }.padding(vertical = 12.dp)) { Text(option.first, color = Color.White) }
                         }
