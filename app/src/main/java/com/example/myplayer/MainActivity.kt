@@ -124,11 +124,46 @@ private fun MyPlayerApp(initialUri: String?) {
     }
 
     selectedSetting?.let { setting ->
+        val choices = when (setting) {
+            "解码方式" -> listOf("自动" to "auto-safe", "硬件解码" to "mediacodec-copy", "软件解码" to "no")
+            "字幕设置" -> listOf("较小" to "0.8", "标准" to "1.0", "较大" to "1.3", "特大" to "1.6")
+            "音频设置" -> listOf("自动选择音轨" to "auto", "优先立体声" to "stereo", "保持原始声道" to "original")
+            "播放速度" -> listOf("0.75 倍" to "0.75", "正常 1.0 倍" to "1.0", "1.25 倍" to "1.25", "1.5 倍" to "1.5", "2.0 倍" to "2.0")
+            else -> listOf("自动画面比例" to "no", "强制 16:9" to "16:9", "强制 4:3" to "4:3")
+        }
+        val prefKey = when (setting) {
+            "解码方式" -> "hwdec"
+            "字幕设置" -> "sub-scale"
+            "音频设置" -> "audio-channel"
+            "播放速度" -> "speed"
+            else -> "video-aspect-override"
+        }
+        val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
+        val current = prefs.getString(prefKey, null)
         AlertDialog(
             onDismissRequest = { selectedSetting = null },
             title = { Text(setting) },
-            text = { Text("此项设置界面尚未接入，后续会连接到 libmpv 的实际播放参数。") },
-            confirmButton = { TextButton(onClick = { selectedSetting = null }) { Text("知道了") } },
+            text = {
+                Column {
+                    choices.forEach { choice ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                prefs.edit().putString(prefKey, choice.second).apply()
+                                selectedSetting = null
+                            }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = current == choice.second, onClick = {
+                                prefs.edit().putString(prefKey, choice.second).apply()
+                                selectedSetting = null
+                            })
+                            Spacer(Modifier.width(8.dp))
+                            Text(choice.first, color = Color.White)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedSetting = null }) { Text("完成") } },
             containerColor = Panel,
             titleContentColor = Color.White,
             textContentColor = Muted
