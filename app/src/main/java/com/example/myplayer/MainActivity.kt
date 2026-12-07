@@ -1,6 +1,10 @@
 package com.example.myplayer
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +34,7 @@ private val Panel = Color(0xFF151D26)
 private val PanelSoft = Color(0xFF1C2732)
 private val Accent = Color(0xFF83DCCB)
 private val Muted = Color(0xFF9AA8B5)
+data class LibraryMedia(val uri: String, val name: String, val folder: String, val mime: String, val duration: Long)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,8 +58,21 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun MyPlayerApp(initialUri: String?) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
+    var library by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
+    var scanMessage by remember { mutableStateOf("媒体库尚未扫描") }
+    val mediaPermissions = if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result.values.any { it }) { library = scanMediaLibrary(context); scanMessage = "已扫描 " + library.size + " 个媒体文件" }
+        else scanMessage = "未获得媒体读取权限"
+    }
+    LaunchedEffect(Unit) {
+        if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
+            library = scanMediaLibrary(context); scanMessage = "已扫描 " + library.size + " 个媒体文件"
+        } else permissionLauncher.launch(mediaPermissions)
+    }
     var showUrlDialog by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
     var selectedSetting by remember { mutableStateOf<String?>(null) }
