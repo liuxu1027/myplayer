@@ -22,7 +22,8 @@ class MpvPlayer {
     private external fun nativeLoad(uri: String)
     private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSeek(seconds: Double)
-    private external fun nativeGetDouble(property: String): Double\n    private external fun nativeGetPaused(): Boolean
+    private external fun nativeGetDouble(property: String): Double
+    private external fun nativeGetPaused(): Boolean
     private external fun nativeDestroy()
 
     fun initialize(context: Context): Boolean {
