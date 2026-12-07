@@ -62,12 +62,12 @@ mpv-android is MIT-licensed, while mpv and its dependencies have their own licen
 
 ## Stage 1: native core build workflow
 
-A separate GitHub Actions workflow now builds the pinned upstream native dependency stack for **arm64-v8a**:
+A separate GitHub Actions workflow now builds the pinned upstream native dependency stack and mpv target for **arm64-v8a**:
 
 - Upstream source: `mpv-android/mpv-android`
 - Pinned upstream commit: `fdf74f6830c47dbaa8a22ac79726e8303f1db5af` (2026-09-17 build)
 - Android NDK and dependency revisions are taken from that pinned upstream commit.
-- Build command: `./buildall.sh --arch arm64 --only-deps`
+- Build command: `./buildall.sh --arch arm64 mpv`
 - Output artifact: `libmpv-arm64-v8a` containing the native library and header archive.
 
 Run it from **Actions → Build libmpv native libraries → Run workflow**. This workflow is intentionally separate from the MyPlayer APK workflow. The first successful run must be inspected to confirm the upstream build produces `prefix/arm64/lib/libmpv.so` and all required shared libraries before wiring them into `app/src/main/jniLibs/arm64-v8a/`.
