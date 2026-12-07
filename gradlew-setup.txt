@@ -1,0 +1,1 @@
+The Gradle wrapper JAR is intentionally not fabricated. In Android Studio choose 'Gradle > wrapper' or run `gradle wrapper --gradle-version 8.9` once in a local Gradle environment, then commit gradlew, gradlew.bat and gradle/wrapper/gradle-wrapper.jar. GitHub Actions currently invokes installed Gradle via setup-gradle.
