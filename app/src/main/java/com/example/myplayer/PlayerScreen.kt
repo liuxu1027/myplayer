@@ -75,6 +75,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             if (d > 0.0) duration = d.toFloat()
             if (p >= 0.0) position = p.toFloat().coerceAtMost(duration)
             tracks = player.tracks()
+            if (abStart >= 0f && abEnd > abStart && position >= abEnd) player.seekTo(abStart.toDouble())
             delay(1000)
         }
     }
@@ -90,9 +91,14 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
-            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                detectTapGestures(onTap = { controlsVisible = !controlsVisible })
-            },
+            modifier = Modifier.fillMaxSize()
+                .pointerInput(duration, position) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { if (dragOffset != 0f) { player.seekTo((position + dragOffset).coerceIn(0f, duration).toDouble()); dragOffset = 0f } },
+                        onHorizontalDrag = { _, amount -> dragOffset += amount / size.width * 60f }
+                    )
+                }
+                .pointerInput(Unit) { detectTapGestures(onTap = { controlsVisible = !controlsVisible }) },
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -119,10 +125,14 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                     Text("‹", color = Color.White, fontSize = 32.sp,
                         modifier = Modifier.clickable { onBack() }.padding(end = 14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("正在播放", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(displayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(uri.substringAfterLast('/').take(48), color = Color.LightGray, fontSize = 11.sp, maxLines = 1)
                     }
-                    Text("⋮", color = Color.White, fontSize = 25.sp, modifier = Modifier.clickable { activeTool = "播放菜单" }.padding(8.dp))
+                    Text("↻", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable {
+                        landscape = !landscape
+                        activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }.padding(8.dp))
+                    Text("⋮", color = Color.White, fontSize = 25.sp, modifier = Modifier.clickable { activeTool = "更多控制" }.padding(8.dp))
                 }
 
                 Spacer(Modifier.weight(1f))
