@@ -24,6 +24,7 @@ class MpvPlayer {
     private external fun nativeLoad(uri: String)
     private external fun nativeSetProperty(name: String, value: String)
     private external fun nativeGetTracks(): Array<String>
+    private external fun nativeCommand(command: String)
     private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSeek(seconds: Double)
     private external fun nativeGetDouble(property: String): Double
@@ -48,6 +49,7 @@ class MpvPlayer {
     }
 
     fun setProperty(name: String, value: String) { if (initialized) nativeSetProperty(name, value) }
+    fun command(command: String) { if (initialized) nativeCommand(command) }
     fun tracks(): List<MediaTrack> {
         if (!initialized) return emptyList()
         return nativeGetTracks().toList().mapNotNull { row ->
