@@ -1,0 +1,130 @@
+#include <jni.h>
+#include <android/native_window_jni.h>
+#include <mpv/client.h>
+#include <libavcodec/jni.h>
+#include <android/log.h>
+#include <mutex>
+#include <clocale>
+#include <cstdint>
+
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MyPlayerMPV", __VA_ARGS__)
+
+static JavaVM *g_vm = nullptr;
+static mpv_handle *g_mpv = nullptr;
+static jobject g_context = nullptr;
+static jobject g_surface = nullptr;
+static std::mutex g_mutex;
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
+    g_vm = vm;
+    return JNI_VERSION_1_6;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject, jobject context) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_mpv) return JNI_TRUE;
+
+    setlocale(LC_NUMERIC, "C");
+    if (g_vm) av_jni_set_java_vm(g_vm, nullptr);
+    if (g_context) env->DeleteGlobalRef(g_context);
+    g_context = env->NewGlobalRef(context);
+    if (g_context) av_jni_set_android_app_ctx(g_context, nullptr);
+
+    g_mpv = mpv_create();
+    if (!g_mpv) {
+        LOGE("mpv_create failed");
+        return JNI_FALSE;
+    }
+
+    mpv_set_option_string(g_mpv, "config", "no");
+    mpv_set_option_string(g_mpv, "terminal", "no");
+    mpv_set_option_string(g_mpv, "msg-level", "all=warn");
+    mpv_set_option_string(g_mpv, "vo", "gpu");
+    mpv_set_option_string(g_mpv, "hwdec", "auto-safe");
+    mpv_set_option_string(g_mpv, "keep-open", "yes");
+    mpv_set_option_string(g_mpv, "input-default-bindings", "no");
+    mpv_set_option_string(g_mpv, "osc", "no");
+
+    int result = mpv_initialize(g_mpv);
+    if (result < 0) {
+        LOGE("mpv_initialize failed: %s", mpv_error_string(result));
+        mpv_terminate_destroy(g_mpv);
+        g_mpv = nullptr;
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeSetSurface(JNIEnv *env, jobject, jobject surface) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv) return;
+    if (g_surface) {
+        int64_t zero = 0;
+        mpv_set_option(g_mpv, "wid", MPV_FORMAT_INT64, &zero);
+        env->DeleteGlobalRef(g_surface);
+        g_surface = nullptr;
+    }
+    if (surface) {
+        g_surface = env->NewGlobalRef(surface);
+        int64_t wid = reinterpret_cast<intptr_t>(g_surface);
+        int result = mpv_set_option(g_mpv, "wid", MPV_FORMAT_INT64, &wid);
+        if (result < 0) LOGE("setting Android surface failed: %s", mpv_error_string(result));
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeLoad(JNIEnv *env, jobject, jstring uri) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !uri) return;
+    const char *value = env->GetStringUTFChars(uri, nullptr);
+    const char *args[] = {"loadfile", value, nullptr};
+    int result = mpv_command(g_mpv, args);
+    if (result < 0) LOGE("loadfile failed: %s", mpv_error_string(result));
+    env->ReleaseStringUTFChars(uri, value);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeSetPaused(JNIEnv *, jobject, jboolean paused) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv) return;
+    int value = paused == JNI_TRUE ? 1 : 0;
+    mpv_set_property(g_mpv, "pause", MPV_FORMAT_FLAG, &value);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeSeek(JNIEnv *, jobject, jdouble seconds) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv) return;
+    double value = seconds;
+    mpv_set_property(g_mpv, "time-pos", MPV_FORMAT_DOUBLE, &value);
+}
+
+extern "C" JNIEXPORT jdouble JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeGetDouble(JNIEnv *env, jobject, jstring property) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !property) return -1.0;
+    const char *name = env->GetStringUTFChars(property, nullptr);
+    double value = -1.0;
+    int result = mpv_get_property(g_mpv, name, MPV_FORMAT_DOUBLE, &value);
+    env->ReleaseStringUTFChars(property, name);
+    return result < 0 ? -1.0 : value;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeDestroy(JNIEnv *env, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_mpv) {
+        mpv_terminate_destroy(g_mpv);
+        g_mpv = nullptr;
+    }
+    if (g_surface) {
+        env->DeleteGlobalRef(g_surface);
+        g_surface = nullptr;
+    }
+    if (g_context) {
+        env->DeleteGlobalRef(g_context);
+        g_context = nullptr;
+    }
+}
