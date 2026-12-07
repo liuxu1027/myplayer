@@ -43,9 +43,13 @@ jobs:
           test -d "$ANDROID_HOME/build-tools/35.0.0"
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
           test -n "$SDKMANAGER"
-          yes | "$SDKMANAGER" --install "cmake;3.22.1"
+          # libmpv is built with mpv-android's pinned NDK r30. Use the exact
+          # same NDK for the app so libc++_shared.so exports match libmpv.so.
+          yes | "$SDKMANAGER" --install "cmake;3.22.1" "ndk;30.0.16248370"
           test -d "$ANDROID_HOME/cmake/3.22.1"
-          echo "Android SDK 35, Build Tools 35.0.0 and CMake 3.22.1 are available."
+          test -f "$ANDROID_HOME/ndk/30.0.16248370/source.properties"
+          grep -q "Pkg.Revision = 30.0.16248370" "$ANDROID_HOME/ndk/30.0.16248370/source.properties"
+          echo "Android SDK 35, Build Tools 35.0.0, CMake 3.22.1 and NDK r30 are available."
 
       - name: Select successful native build
         id: native-run
