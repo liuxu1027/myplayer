@@ -251,6 +251,15 @@ private fun HomeScreen(
     onPlayDemo: (String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val recentPrefs = remember { context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE) }
+    var recentUri by remember { mutableStateOf(recentPrefs.getString("uri", null)) }
+    var recentName by remember { mutableStateOf(recentPrefs.getString("name", "最近播放")) }
+    var recentPosition by remember { mutableFloatStateOf(recentPrefs.getFloat("position", 0f)) }
+    LaunchedEffect(Unit) {
+        recentUri = recentPrefs.getString("uri", null)
+        recentName = recentPrefs.getString("name", "最近播放")
+        recentPosition = recentPrefs.getFloat("position", 0f)
+    }
     val spacePrefs = remember { context.getSharedPreferences("media_spaces", android.content.Context.MODE_PRIVATE) }
     var customSpaces by remember { mutableStateOf(spacePrefs.getStringSet("custom", emptySet())?.toList() ?: emptyList()) }
     var addSpace by remember { mutableStateOf(false) }
@@ -277,19 +286,22 @@ private fun HomeScreen(
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF263C48), Color(0xFF18232D), Panel)))
-                .clickable { onOpenLocal() }.padding(16.dp),
+                .clickable { if (recentUri != null) onPlayDemo(recentUri!!) else onOpenLocal() }.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PosterArt("NATURE", Modifier.width(104.dp).height(126.dp), 0)
+            PosterArt("RECENT", Modifier.width(104.dp).height(126.dp), 0)
             Spacer(Modifier.width(15.dp))
             Column(Modifier.weight(1f)) {
-                Text("媒体库尚未建立", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(recentName ?: "媒体库尚未建立", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
-                Text("选择本地视频，或打开网络媒体开始播放。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(if (recentUri != null) "上次播放至 ${formatMediaDuration((recentPosition * 1000).toLong())}，点击继续播放。" else "选择本地视频，或打开网络媒体开始播放。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = .14f)))
+                val progress = (recentPosition / recentPrefs.getFloat("duration", 0f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = .14f))) {
+                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(Accent))
+                }
                 Spacer(Modifier.height(12.dp))
-                Text("浏览媒体  →", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (recentUri != null) "继续播放  →" else "浏览媒体  →", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
