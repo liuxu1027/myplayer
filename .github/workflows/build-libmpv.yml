@@ -31,7 +31,7 @@ jobs:
       - name: Install native build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake build-essential cmake libtool pkg-config ninja-build meson gperf nasm yasm gettext unzip wget curl git python3 python3-pip
+          sudo apt-get install -y autoconf automake build-essential cmake libtool pkg-config ninja-build gperf nasm yasm gettext unzip wget curl git python3 python3-venv python3-pip
 
       - name: Checkout pinned mpv-android build scripts
         uses: actions/checkout@v4
@@ -51,9 +51,20 @@ jobs:
         working-directory: upstream/mpv-android/buildscripts
         run: ./download.sh
 
+      - name: Install compatible Meson
+        run: |
+          python3 -m venv "$RUNNER_TEMP/meson-venv"
+          "$RUNNER_TEMP/meson-venv/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/meson-venv/bin/pip" install "meson==1.12.1"
+          echo "$RUNNER_TEMP/meson-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/meson-venv/bin/meson" --version
+          test "$("$RUNNER_TEMP/meson-venv/bin/meson" --version)" = "1.12.1"
+
       - name: Build arm64-v8a native dependencies and libmpv
         working-directory: upstream/mpv-android/buildscripts
         run: |
+          which meson
+          meson --version
           ./buildall.sh --arch arm64 mpv
           echo "Built native libraries:"
           find prefix/arm64/lib -maxdepth 1 -type f \( -name '*.so' -o -name '*.so.*' \) -print | sort
