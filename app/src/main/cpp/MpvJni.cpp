@@ -156,10 +156,10 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetTracks(JNIEnv *env, jobject)
             const mpv_node *item = &root.u.list->values[i];
             if (item->format != MPV_FORMAT_NODE_MAP) continue;
             const mpv_node *id = nodeMapGet(item, "id");
-            const mpv_node *type = mpv_node_map_get(item, "type");
-            const mpv_node *title = mpv_node_map_get(item, "title");
-            const mpv_node *lang = mpv_node_map_get(item, "lang");
-            const mpv_node *selected = mpv_node_map_get(item, "selected");
+            const mpv_node *type = nodeMapGet(item, "type");
+            const mpv_node *title = nodeMapGet(item, "title");
+            const mpv_node *lang = nodeMapGet(item, "lang");
+            const mpv_node *selected = nodeMapGet(item, "selected");
             std::string row = nodeString(id) + "|" + nodeString(type) + "|" +
                 nodeString(title) + "|" + nodeString(lang) + "|" + nodeString(selected);
             rows.push_back(row);
