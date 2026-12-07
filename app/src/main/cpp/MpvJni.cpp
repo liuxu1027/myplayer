@@ -43,6 +43,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject, jo
     mpv_set_option_string(g_mpv, "terminal", "no");
     mpv_set_option_string(g_mpv, "msg-level", "all=warn");
     mpv_set_option_string(g_mpv, "vo", "gpu");
+    mpv_set_option_string(g_mpv, "force-window", "no");
     mpv_set_option_string(g_mpv, "hwdec", "auto-safe");
     mpv_set_option_string(g_mpv, "keep-open", "yes");
     mpv_set_option_string(g_mpv, "input-default-bindings", "no");
@@ -63,16 +64,27 @@ Java_com_example_myplayer_player_MpvPlayer_nativeSetSurface(JNIEnv *env, jobject
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv) return;
     if (g_surface) {
+        // Detach the old Android Surface before dropping its global reference.
+        mpv_set_property_string(g_mpv, "vo", "null");
+        mpv_set_option_string(g_mpv, "force-window", "no");
         int64_t zero = 0;
-        mpv_set_option(g_mpv, "wid", MPV_FORMAT_INT64, &zero);
+        int detachResult = mpv_set_option(g_mpv, "wid", MPV_FORMAT_INT64, &zero);
+        if (detachResult < 0) LOGE("detaching Android surface failed: %s", mpv_error_string(detachResult));
         env->DeleteGlobalRef(g_surface);
         g_surface = nullptr;
     }
     if (surface) {
         g_surface = env->NewGlobalRef(surface);
+        if (!g_surface) {
+            LOGE("unable to retain Android Surface");
+            return;
+        }
+        mpv_set_option_string(g_mpv, "force-window", "yes");
         int64_t wid = reinterpret_cast<intptr_t>(g_surface);
         int result = mpv_set_option(g_mpv, "wid", MPV_FORMAT_INT64, &wid);
         if (result < 0) LOGE("setting Android surface failed: %s", mpv_error_string(result));
+        int voResult = mpv_set_property_string(g_mpv, "vo", "gpu");
+        if (voResult < 0) LOGE("reattaching GPU video output failed: %s", mpv_error_string(voResult));
     }
 }
 
