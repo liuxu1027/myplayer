@@ -4,7 +4,7 @@ A clean Android player application shell using Kotlin + Jetpack Compose, targeti
 
 ## Current state: Stage 0 scaffold
 
-This repository currently builds a UI/CI starter APK. **It does not yet play media**: the player screen is an explicit placeholder until libmpv and its JNI bridge are integrated.
+The repository now contains an initial arm64-v8a libmpv/JNI integration. The Android workflow downloads the native artifact, builds the JNI bridge with CMake, and packages a debug APK. Playback still requires device testing; a successful APK build alone does not prove runtime video output works.
 
 ## Upstream findings
 
