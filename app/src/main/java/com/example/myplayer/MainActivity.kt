@@ -15,9 +15,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,18 +64,34 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MyPlayerApp(initialUri: String?) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
     var library by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var scanMessage by remember { mutableStateOf("媒体库尚未扫描") }
-    val mediaPermissions = if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    var scanning by remember { mutableStateOf(false) }
+    val mediaPermissions = remember {
+        if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+    fun refreshLibrary() {
+        if (scanning) return
+        scope.launch {
+            scanning = true
+            scanMessage = "正在扫描媒体库…"
+            val result = withContext(Dispatchers.IO) { scanMediaLibrary(context) }
+            library = result
+            scanMessage = "已扫描 ${result.size} 个媒体文件"
+            scanning = false
+        }
+    }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result.values.any { it }) { library = scanMediaLibrary(context); scanMessage = "已扫描 " + library.size + " 个媒体文件" }
+        if (result.values.any { it }) refreshLibrary()
         else scanMessage = "未获得媒体读取权限"
     }
     LaunchedEffect(Unit) {
         if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
-            library = scanMediaLibrary(context); scanMessage = "已扫描 " + library.size + " 个媒体文件"
+            refreshLibrary()
         } else permissionLauncher.launch(mediaPermissions)
     }
     var showUrlDialog by remember { mutableStateOf(false) }
@@ -126,7 +147,7 @@ private fun MyPlayerApp(initialUri: String?) {
                 )
                 "文件" -> FileSection(
                     modifier = Modifier.padding(padding), media = library, status = scanMessage,
-                    onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) { library = scanMediaLibrary(context); scanMessage = "已扫描 " + library.size + " 个媒体文件" } else permissionLauncher.launch(mediaPermissions) },
+                    onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
                     onPick = openVideoPicker, onPlay = { currentUri = it }
                 )
                 "设置" -> SettingsSection(
@@ -392,8 +413,19 @@ private fun FileSection(
     onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit
 ) {
     var filter by remember { mutableStateOf("全部") }
-    val folders = media.groupBy { it.folder.ifBlank { "未知文件夹" } }.toSortedMap()
-    val shown = media.filter { if (filter == "视频") it.mime.startsWith("video/") else if (filter == "音频") it.mime.startsWith("audio/") else true }
+    val grouped = remember(media, filter) {
+        media.asSequence()
+            .filter { item ->
+                when (filter) {
+                    "视频" -> item.mime.startsWith("video/")
+                    "音频" -> item.mime.startsWith("audio/")
+                    else -> true
+                }
+            }
+            .groupBy { it.folder.ifBlank { "未知文件夹" } }
+            .toSortedMap()
+    }
+    val visibleCount = remember(grouped) { grouped.values.sumOf { it.size } }
     Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -404,38 +436,55 @@ private fun FileSection(
             Text("＋", color = Accent, fontSize = 23.sp, modifier = Modifier.clickable { onPick() }.padding(8.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("全部", "视频", "音频").forEach { FilterChip(selected = filter == it, onClick = { filter = it }, label = { Text(it) }) }
+            listOf("全部", "视频", "音频").forEach { value ->
+                FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(value) })
+            }
         }
-        if (shown.isEmpty()) {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text("尚未发现媒体文件", color = Color.White, fontSize = 18.sp)
+        if (visibleCount == 0) {
+            Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(if (media.isEmpty()) "尚未发现媒体文件" else "此分类没有媒体文件", color = Color.White, fontSize = 18.sp)
                 Text("允许访问媒体后会自动扫描设备中的视频和音频。", color = Muted, fontSize = 12.sp)
                 Button(onClick = onScan) { Text("重新扫描") }
                 TextButton(onClick = onPick) { Text("从文件管理器添加") }
             }
         } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                folders.forEach { entry ->
-                    val filtered = entry.value.filter { it in shown }
-                    if (filtered.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("▣", color = Accent); Spacer(Modifier.width(8.dp))
-                            Text(entry.key, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(filtered.size.toString() + " 项", color = Muted, fontSize = 11.sp)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
+                grouped.forEach { (folder, folderItems) ->
+                    item(key = "folder:$folder") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("▣", color = Accent)
+                            Spacer(Modifier.width(8.dp))
+                            Text(folder, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${folderItems.size} 项", color = Muted, fontSize = 11.sp)
                         }
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(horizontal = 12.dp)) {
-                            filtered.forEachIndexed { index, item ->
-                                Row(Modifier.fillMaxWidth().clickable { onPlay(item.uri) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (item.mime.startsWith("audio/")) "♫" else "▶", color = Accent, modifier = Modifier.width(34.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(if (item.mime.startsWith("audio/")) "音频" else "视频", color = Muted, fontSize = 10.sp)
-                                    }
-                                    Text(formatMediaDuration(item.duration), color = Muted, fontSize = 10.sp)
-                                }
-                                if (index != filtered.lastIndex) HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                    }
+                    items(folderItems, key = { it.uri }) { item ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Panel)
+                                .clickable { onPlay(item.uri) }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (item.mime.startsWith("audio/")) "♫" else "▶", color = Accent, modifier = Modifier.width(34.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (item.mime.startsWith("audio/")) "音频" else "视频", color = Muted, fontSize = 10.sp)
                             }
+                            Text(formatMediaDuration(item.duration), color = Muted, fontSize = 10.sp)
                         }
+                        HorizontalDivider(color = Color.White.copy(alpha = .06f))
                     }
                 }
             }
