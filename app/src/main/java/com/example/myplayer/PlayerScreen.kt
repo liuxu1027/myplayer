@@ -35,7 +35,7 @@ private val PlayerAccent = Color(0xFF83DCCB)
 private val PlayerMuted = Color(0xFF9AA8B5)
 
 @Composable
-fun PlayerScreen(uri: String, onBack: () -> Unit) {
+fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(uri), onSelectMedia: (String) -> Unit = {}) {
     val context = LocalContext.current
     val player = remember { MpvPlayer() }
     val activity = context as? android.app.Activity
@@ -209,6 +209,9 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val queueIndex = queue.indexOf(uri)
+                        Text("上一部", color = if (queueIndex > 0) Color.White else PlayerMuted.copy(alpha = .35f),
+                            modifier = Modifier.clickable(enabled = queueIndex > 0) { onSelectMedia(queue[queueIndex - 1]) }.padding(8.dp))
                         Text("−10", color = Color.White, fontSize = 13.sp, modifier = Modifier.clickable { player.seekTo((position - 10f).coerceAtLeast(0f).toDouble()) }.padding(16.dp))
                         Box(
                             Modifier.size(58.dp).background(Color.White.copy(alpha = .18f), CircleShape)
@@ -221,6 +224,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                             Text(if (playing) "Ⅱ" else "▶", color = Color.White, fontSize = 24.sp)
                         }
                         Text("+10", color = Color.White, fontSize = 13.sp, modifier = Modifier.clickable { player.seekTo((position + 10f).coerceAtMost(duration).toDouble()) }.padding(16.dp))
+                        Text("下一部", color = if (queueIndex >= 0 && queueIndex < queue.lastIndex) Color.White else PlayerMuted.copy(alpha = .35f),
+                            modifier = Modifier.clickable(enabled = queueIndex >= 0 && queueIndex < queue.lastIndex) { onSelectMedia(queue[queueIndex + 1]) }.padding(8.dp))
                     }
                 }
 
