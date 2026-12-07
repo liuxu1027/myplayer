@@ -229,6 +229,11 @@ private fun HomeScreen(
     onOpenLocal: () -> Unit,
     onPlayDemo: (String) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val spacePrefs = remember { context.getSharedPreferences("media_spaces", android.content.Context.MODE_PRIVATE) }
+    var customSpaces by remember { mutableStateOf(spacePrefs.getStringSet("custom", emptySet())?.toList() ?: emptyList()) }
+    var addSpace by remember { mutableStateOf(false) }
+    var spaceName by remember { mutableStateOf("") }
     Column(
         modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 24.dp)
@@ -289,6 +294,16 @@ private fun HomeScreen(
             PosterItem("SERIES", "剧集与连续播放", 1) { onOpenLocal() }
             PosterItem("DOCUMENTARY", "纪录片", 2) { onOpenLocal() }
         }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("自定义分类", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("＋ 添加分类", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { addSpace = true }.padding(6.dp))
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (listOf("全部媒体", "待整理") + customSpaces).forEach { name ->
+                AssistChip(onClick = { onOpenLocal() }, label = { Text(name) })
+            }
+        }
 
         Spacer(Modifier.height(25.dp))
         Text("专业播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
@@ -310,6 +325,23 @@ private fun HomeScreen(
                 if (index != 3) HorizontalDivider(color = Color.White.copy(alpha = .06f))
             }
         }
+    }
+    if (addSpace) {
+        AlertDialog(
+            onDismissRequest = { addSpace = false; spaceName = "" },
+            title = { Text("添加媒体分类") },
+            text = { OutlinedTextField(value = spaceName, onValueChange = { spaceName = it }, label = { Text("分类名称") }, singleLine = true) },
+            confirmButton = { TextButton(onClick = {
+                val value = spaceName.trim()
+                if (value.isNotEmpty() && value !in customSpaces) {
+                    customSpaces = customSpaces + value
+                    spacePrefs.edit().putStringSet("custom", customSpaces.toSet()).apply()
+                }
+                addSpace = false; spaceName = ""
+            }) { Text("添加") } },
+            dismissButton = { TextButton(onClick = { addSpace = false }) { Text("取消") } },
+            containerColor = Panel
+        )
     }
 }
 
