@@ -14,6 +14,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Must match mpv-android's NDK r30 used to build libmpv.so.
+        ndkVersion = "30.0.16248370"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
