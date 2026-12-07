@@ -42,6 +42,27 @@ private val Muted = Color(0xFF9AA8B5)
 data class LibraryMedia(val uri: String, val name: String, val folder: String, val mime: String, val duration: Long)
 
 class MainActivity : ComponentActivity() {
+    var playerActive by mutableStateOf(false)
+    var pipMode by mutableStateOf(false)
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (playerActive && android.os.Build.VERSION.SDK_INT >= 26) {
+            val params = android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(android.util.Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipMode = isInPictureInPictureMode
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val incoming = intent?.dataString
@@ -67,6 +88,7 @@ private fun MyPlayerApp(initialUri: String?) {
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
+    SideEffect { (context as? MainActivity)?.playerActive = currentUri != null }
     var library by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var scanMessage by remember { mutableStateOf("媒体库尚未扫描") }
     var scanning by remember { mutableStateOf(false) }
