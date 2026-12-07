@@ -22,7 +22,7 @@ class MpvPlayer {
     private external fun nativeLoad(uri: String)
     private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSeek(seconds: Double)
-    private external fun nativeGetDouble(property: String): Double
+    private external fun nativeGetDouble(property: String): Double\n    private external fun nativeGetPaused(): Boolean
     private external fun nativeDestroy()
 
     fun initialize(context: Context): Boolean {
@@ -52,7 +52,7 @@ class MpvPlayer {
 
     fun timePosition(): Double = if (initialized) nativeGetDouble("time-pos") else -1.0
     fun duration(): Double = if (initialized) nativeGetDouble("duration") else -1.0
-    fun isPaused(): Boolean = initialized && nativeGetDouble("pause") > 0.5
+    fun isPaused(): Boolean = initialized && nativeGetPaused()
 
     fun release() {
         if (initialized) nativeDestroy()
