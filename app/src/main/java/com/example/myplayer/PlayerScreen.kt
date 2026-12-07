@@ -92,7 +92,12 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             val d = player.duration()
             val p = player.timePosition()
             if (d > 0.0) duration = d.toFloat()
-            if (p >= 0.0) position = p.toFloat().coerceAtMost(duration)
+            if (p >= 0.0) {
+                position = p.toFloat().coerceAtMost(duration)
+                context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
+                    .putString("uri", uri).putString("name", displayName).putFloat("position", p.toFloat())
+                    .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
+            }
             tracks = player.tracks()
             if (abStart >= 0f && abEnd > abStart && position >= abEnd) player.seekTo(abStart.toDouble())
             delay(1000)
