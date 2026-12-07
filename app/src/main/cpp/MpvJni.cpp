@@ -8,6 +8,8 @@ extern "C" {
 #include <mutex>
 #include <clocale>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MyPlayerMPV", __VA_ARGS__)
 
@@ -110,6 +112,47 @@ Java_com_example_myplayer_player_MpvPlayer_nativeSetProperty(JNIEnv *env, jobjec
     if (result < 0) LOGE("setting property %s failed: %s", property, mpv_error_string(result));
     env->ReleaseStringUTFChars(name, property);
     env->ReleaseStringUTFChars(value, setting);
+}
+
+
+static std::string nodeString(const mpv_node *node) {
+    if (!node) return "";
+    if (node->format == MPV_FORMAT_STRING && node->u.string) return node->u.string;
+    if (node->format == MPV_FORMAT_FLAG) return node->u.flag ? "1" : "0";
+    if (node->format == MPV_FORMAT_INT64) return std::to_string(node->u.int64);
+    return "";
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeGetTracks(JNIEnv *env, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (!g_mpv) return env->NewObjectArray(0, stringClass, nullptr);
+    mpv_node root{};
+    int result = mpv_get_property(g_mpv, "track-list", MPV_FORMAT_NODE, &root);
+    std::vector<std::string> rows;
+    if (result >= 0 && root.format == MPV_FORMAT_NODE_ARRAY) {
+        for (int i = 0; i < root.u.list->num; ++i) {
+            const mpv_node *item = &root.u.list->values[i];
+            if (item->format != MPV_FORMAT_NODE_MAP) continue;
+            const mpv_node *id = mpv_node_map_get(item, "id");
+            const mpv_node *type = mpv_node_map_get(item, "type");
+            const mpv_node *title = mpv_node_map_get(item, "title");
+            const mpv_node *lang = mpv_node_map_get(item, "lang");
+            const mpv_node *selected = mpv_node_map_get(item, "selected");
+            std::string row = nodeString(id) + "|" + nodeString(type) + "|" +
+                nodeString(title) + "|" + nodeString(lang) + "|" + nodeString(selected);
+            rows.push_back(row);
+        }
+    }
+    mpv_free_node_contents(&root);
+    jobjectArray output = env->NewObjectArray(static_cast<jsize>(rows.size()), stringClass, nullptr);
+    for (jsize i = 0; i < static_cast<jsize>(rows.size()); ++i) {
+        jstring value = env->NewStringUTF(rows[i].c_str());
+        env->SetObjectArrayElement(output, i, value);
+        env->DeleteLocalRef(value);
+    }
+    return output;
 }
 
 extern "C" JNIEXPORT void JNICALL
