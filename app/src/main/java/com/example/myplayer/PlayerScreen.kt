@@ -4,11 +4,14 @@ import android.view.SurfaceHolder
 import android.content.pm.ActivityInfo
 import android.provider.OpenableColumns
 import android.view.SurfaceView
+import android.media.AudioManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -54,6 +57,13 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
     var leftHanded by remember { mutableStateOf(false) }
     var backgroundAudio by remember { mutableStateOf(false) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    var videoZoom by remember { mutableFloatStateOf(0f) }
+    var videoPanX by remember { mutableFloatStateOf(0f) }
+    var videoPanY by remember { mutableFloatStateOf(0f) }
+    val audioManager = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager }
+    var brightness by remember {
+        mutableFloatStateOf((activity?.window?.attributes?.screenBrightness ?: -1f).let { if (it < 0f) 0.5f else it })
+    }
 
     DisposableEffect(player, uri) {
         ready = player.initialize(context)
@@ -110,7 +120,34 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                 .pointerInput(Unit) { detectTapGestures(onTap = { controlsVisible = !controlsVisible }, onDoubleTap = {
                     playing = !playing
                     player.setPaused(!playing)
-                }) },
+                }) }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { change, amount ->
+                        val leftSide = change.position.x < size.width / 2f
+                        if (leftSide xor leftHanded) {
+                            brightness = (brightness - amount / size.height).coerceIn(0.02f, 1f)
+                            activity?.window?.attributes = activity.window.attributes.apply { screenBrightness = brightness }
+                        } else {
+                            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                            val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            val next = (current - amount / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                        }
+                        change.consume()
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        if (zoom != 1f || pan != androidx.compose.ui.geometry.Offset.Zero) {
+                            videoZoom = (videoZoom + kotlin.math.ln(zoom.toDouble()).div(kotlin.math.ln(2.0)).toFloat()).coerceIn(-1f, 2f)
+                            videoPanX = (videoPanX + pan.x / size.width * 2f).coerceIn(-1f, 1f)
+                            videoPanY = (videoPanY + pan.y / size.height * 2f).coerceIn(-1f, 1f)
+                            player.setProperty("video-zoom", videoZoom.toString())
+                            player.setProperty("video-pan-x", videoPanX.toString())
+                            player.setProperty("video-pan-y", videoPanY.toString())
+                        }
+                    }
+                },
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
