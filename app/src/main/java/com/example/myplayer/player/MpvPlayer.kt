@@ -20,6 +20,7 @@ class MpvPlayer {
     private external fun nativeCreate(context: Context): Boolean
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeLoad(uri: String)
+    private external fun nativeSetProperty(name: String, value: String)
     private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSeek(seconds: Double)
     private external fun nativeGetDouble(property: String): Double
@@ -42,6 +43,8 @@ class MpvPlayer {
         check(initialized) { "libmpv is not initialized" }
         nativeLoad(uri)
     }
+
+    fun setProperty(name: String, value: String) { if (initialized) nativeSetProperty(name, value) }
 
     fun setPaused(paused: Boolean) {
         if (initialized) nativeSetPaused(paused)
