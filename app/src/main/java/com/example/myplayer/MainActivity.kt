@@ -125,7 +125,7 @@ private fun MyPlayerApp(initialUri: String?) {
     val openVideoPicker = { filePicker.launch(arrayOf("video/*", "audio/*")) }
 
     if (currentUri != null) {
-        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null })
+        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null }, queue = library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { currentUri = it })
     } else {
         Scaffold(
             containerColor = Bg,
