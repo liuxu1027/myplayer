@@ -126,6 +126,15 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCommand(JNIEnv *env, jobject, j
     env->ReleaseStringUTFChars(command, value);
 }
 
+static const mpv_node *nodeMapGet(const mpv_node *node, const char *key) {
+    if (!node || node->format != MPV_FORMAT_NODE_MAP || !node->u.list) return nullptr;
+    for (int i = 0; i < node->u.list->num; ++i) {
+        const char *entryKey = node->u.list->keys ? node->u.list->keys[i] : nullptr;
+        if (entryKey && std::string(entryKey) == key) return &node->u.list->values[i];
+    }
+    return nullptr;
+}
+
 static std::string nodeString(const mpv_node *node) {
     if (!node) return "";
     if (node->format == MPV_FORMAT_STRING && node->u.string) return node->u.string;
@@ -146,7 +155,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetTracks(JNIEnv *env, jobject)
         for (int i = 0; i < root.u.list->num; ++i) {
             const mpv_node *item = &root.u.list->values[i];
             if (item->format != MPV_FORMAT_NODE_MAP) continue;
-            const mpv_node *id = mpv_node_map_get(item, "id");
+            const mpv_node *id = nodeMapGet(item, "id");
             const mpv_node *type = mpv_node_map_get(item, "type");
             const mpv_node *title = mpv_node_map_get(item, "title");
             const mpv_node *lang = mpv_node_map_get(item, "lang");
