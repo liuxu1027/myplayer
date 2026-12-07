@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -184,13 +185,13 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
                         }.padding(vertical = 12.dp)) {
                             Text(if (tool == "字幕") "关闭字幕" else "自动选择音轨", color = Color.White)
                         }
-                        if (available.isEmpty()) Text("当前媒体没有可用轨道", color = Muted)
+                        if (available.isEmpty()) Text("当前媒体没有可用轨道", color = PlayerMuted)
                         available.forEach { track ->
                             val title = (if (track.title.isNotBlank()) track.title else track.language.ifBlank { "轨道" }) + " · #" + track.id + if (track.selected) " ✓" else ""
                             Row(Modifier.fillMaxWidth().clickable {
                                 player.setProperty(property, track.id); activeTool = null
                             }.padding(vertical = 12.dp)) {
-                                Text(title, color = if (track.selected) Accent else Color.White)
+                                Text(title, color = if (track.selected) PlayerAccent else Color.White)
                             }
                         }
                     } else if (tool == "倍速" || tool == "画面") {
