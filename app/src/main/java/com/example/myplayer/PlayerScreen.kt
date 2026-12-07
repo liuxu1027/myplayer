@@ -267,7 +267,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = { activeTool = null }) { Text("关闭") } },
             containerColor = Color(0xFF151D26),
             titleContentColor = Color.White,
-            textContentColor = Muted
+            textContentColor = PlayerMuted
         )
     }
 }
