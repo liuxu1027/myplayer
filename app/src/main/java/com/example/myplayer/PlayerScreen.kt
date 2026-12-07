@@ -28,6 +28,9 @@ import com.example.myplayer.player.MpvPlayer
 import com.example.myplayer.player.MediaTrack
 import kotlinx.coroutines.delay
 
+private val PlayerAccent = Color(0xFF83DCCB)
+private val PlayerMuted = Color(0xFF9AA8B5)
+
 @Composable
 fun PlayerScreen(uri: String, onBack: () -> Unit) {
     val context = LocalContext.current
