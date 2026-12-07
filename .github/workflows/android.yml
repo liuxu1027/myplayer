@@ -84,9 +84,10 @@ jobs:
           mkdir -p app/src/main/native app/src/main/jniLibs/arm64-v8a
           tar -xzf native-artifact/libmpv-arm64-v8a.tar.gz -C app/src/main/native
           cp -a app/src/main/native/include app/src/main/native/include-copy
-          cp app/src/main/native/lib/*.so app/src/main/jniLibs/arm64-v8a/
+          # libc++_shared.so is supplied by the Android NDK/CMake build; do not
+          # bundle a second copy from the prebuilt native artifact.
+          find app/src/main/native/lib -maxdepth 1 -type f -name '*.so' ! -name 'libc++_shared.so' -exec cp {} app/src/main/jniLibs/arm64-v8a/ \;
           test -f app/src/main/jniLibs/arm64-v8a/libmpv.so
-          test -f app/src/main/jniLibs/arm64-v8a/libc++_shared.so
           echo "Bundled native libraries:"
           ls -lh app/src/main/jniLibs/arm64-v8a
 
