@@ -87,7 +87,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        resumeAfterUnlock = playing
+                        resumeAfterUnlock = latestPlaying
                         if (resumeAfterUnlock) {
                             player.setPaused(true)
                             playing = false
@@ -160,6 +160,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var videoPanX by remember { mutableFloatStateOf(0f) }
     var videoPanY by remember { mutableFloatStateOf(0f) }
     val audioManager = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager }
+    val latestPlaying by rememberUpdatedState(playing)
     val latestPosition by rememberUpdatedState(position)
     val latestDuration by rememberUpdatedState(duration)
     var brightness by remember {
