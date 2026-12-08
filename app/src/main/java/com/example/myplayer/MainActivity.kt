@@ -182,7 +182,8 @@ private fun MyPlayerApp(initialUri: String?) {
                     modifier = Modifier.padding(padding),
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
-                    onPlayDemo = { currentUri = it }
+                    onPlayDemo = { currentUri = it },
+                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" }
                 )
             }
         }
