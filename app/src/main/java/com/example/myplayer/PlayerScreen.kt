@@ -52,6 +52,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var controlsVisible by remember { mutableStateOf(true) }
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
+    var videoAspect by remember { mutableFloatStateOf(16f / 9f) }
     var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var activeTool by remember { mutableStateOf<String?>(null) }
     var landscape by remember { mutableStateOf(false) }
@@ -123,10 +124,9 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             val d = player.duration()
             val p = player.timePosition()
             val aspect = player.videoAspect()
-            if (android.os.Build.VERSION.SDK_INT >= 26 && aspect.isFinite() && aspect >= 0.5 && aspect <= 2.5) {
-                val pipWidth = 1000
-                val pipHeight = (pipWidth / aspect).toInt().coerceIn(400, 2000)
-                runCatching { (activity as? MainActivity)?.updatePipAspect(aspect) }
+            if (aspect.isFinite() && aspect in 0.42..2.39) {
+                videoAspect = aspect.toFloat()
+                if (android.os.Build.VERSION.SDK_INT >= 26) runCatching { (activity as? MainActivity)?.updatePipAspect(aspect) }
             }
             if (d > 0.0) duration = d.toFloat()
             if (p >= 0.0) {
@@ -150,9 +150,12 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
 
     LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0 } }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
+        val fittedWidth = if (containerAspect > videoAspect) maxHeight * videoAspect else maxWidth
+        val fittedHeight = if (containerAspect > videoAspect) maxHeight else maxWidth / videoAspect
         key(uri) { AndroidView(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.size(fittedWidth, fittedHeight).align(Alignment.Center)
                 .pointerInput(uri, leftHanded) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
