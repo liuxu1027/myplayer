@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.provider.OpenableColumns
 import android.view.SurfaceView
 import android.media.AudioManager
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,6 +62,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var leftHanded by remember { mutableStateOf(false) }
     var backgroundAudio by remember { mutableStateOf(false) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    var seekPreview by remember { mutableFloatStateOf(-1f) }
+    var gestureHint by remember { mutableStateOf("") }
     var videoZoom by remember { mutableFloatStateOf(0f) }
     var videoPanX by remember { mutableFloatStateOf(0f) }
     var videoPanY by remember { mutableFloatStateOf(0f) }
@@ -68,7 +71,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     val latestPosition by rememberUpdatedState(position)
     val latestDuration by rememberUpdatedState(duration)
     var brightness by remember {
-        mutableFloatStateOf((activity?.window?.attributes?.screenBrightness ?: -1f).let { if (it < 0f) 0.5f else it })
+        mutableFloatStateOf(runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f).coerceIn(0.02f, 1f))
     }
 
     DisposableEffect(player, uri) {
@@ -146,6 +149,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                         var multi = false
                         var previousDistance = 0f
                         var previousCentroid = Offset.Zero
+                        var initialBrightness = brightness
+                        var initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                         var localZoom = videoZoom
                         var localPanX = videoPanX
                         var localPanY = videoPanY
@@ -180,21 +185,24 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                                 }
                                 if (mode == 1) {
                                     dragOffset += delta.x / size.width * 60f
+                                    seekPreview = (latestPosition + dragOffset).coerceIn(0f, latestDuration)
+                                    gestureHint = if (dragOffset >= 0f) "快进 ${formatTime(seekPreview)}" else "快退 ${formatTime(seekPreview)}"
                                     change.consume()
                                 } else if (mode == 2) {
                                     val leftSide = down.position.x < size.width / 2f
                                     if (leftSide xor leftHanded) {
-                                        brightness = (brightness - delta.y / size.height).coerceIn(0.02f, 1f)
+                                        brightness = (initialBrightness - total.y / size.height).coerceIn(0.02f, 1f)
                                         activity?.window?.let { window ->
                                             val attrs = window.attributes
                                             attrs.screenBrightness = brightness
                                             window.attributes = attrs
                                         }
+                                        gestureHint = "☀ ${(brightness * 100).toInt()}%"
                                     } else {
                                         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                        val next = (current - delta.y / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
+                                        val next = (initialVolume - total.y / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
                                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                        gestureHint = "🔊 ${(next * 100f / maxVolume.coerceAtLeast(1)).toInt()}%"
                                     }
                                     change.consume()
                                 }
@@ -204,6 +212,11 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                         if (!multi && mode == 1 && dragOffset != 0f) {
                             player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
                             dragOffset = 0f
+                            seekPreview = -1f
+                            gestureHint = ""
+                        } else if (mode == 2) {
+                            delay(850)
+                            gestureHint = ""
                         }
                         if (multi) {
                             videoZoom = localZoom
@@ -230,6 +243,22 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                 }
             }
         ) }
+
+        if (gestureHint.isNotBlank()) {
+            Column(
+                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(18.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(gestureHint, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                if (seekPreview >= 0f) {
+                    Spacer(Modifier.height(10.dp))
+                    Slider(value = if (duration > 0f) seekPreview.coerceIn(0f, duration) else 0f,
+                        onValueChange = {}, valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
+                        modifier = Modifier.width(220.dp))
+                    Text("${formatTime(seekPreview)} / ${formatTime(duration)}", color = Color.White, fontSize = 12.sp)
+                }
+            }
+        }
 
         if (controlsVisible && !pipMode) {
             Column(Modifier.fillMaxSize()) {
