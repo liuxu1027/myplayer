@@ -472,7 +472,10 @@ private fun FileSection(
             Text("扫描", color = Accent, modifier = Modifier.clickable { onScan() }.padding(10.dp))
             Text("＋", color = Accent, fontSize = 23.sp, modifier = Modifier.clickable { onPick() }.padding(8.dp))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             listOf("全部", "视频", "音频", "电影", "电视剧").forEach { value ->
                 FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(value) })
             }
