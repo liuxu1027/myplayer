@@ -5,7 +5,6 @@ import android.view.WindowManager
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.core.content.ContextCompat
 import android.content.pm.ActivityInfo
 import android.provider.OpenableColumns
 import android.view.SurfaceView
@@ -14,6 +13,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -80,57 +80,6 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
         }
     }
 
-    // Pause on screen-off and resume only if playback was active before locking.
-    DisposableEffect(player, context) {
-        var resumeAfterUnlock = false
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> {
-                        resumeAfterUnlock = latestPlaying
-                        if (resumeAfterUnlock) {
-                            player.setPaused(true)
-                            playing = false
-                        }
-                    }
-                    Intent.ACTION_USER_PRESENT -> {
-                        if (resumeAfterUnlock) {
-                            player.setPaused(false)
-                            playing = true
-                            resumeAfterUnlock = false
-                        }
-                    }
-                }
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_USER_PRESENT)
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            context.registerReceiver(receiver, filter)
-        }
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
-
-    // Brightness set by gestures is player-window-only. PiP returns to system brightness.
-    var wasPip by remember { mutableStateOf(false) }
-    LaunchedEffect(pipMode) {
-        val window = activity?.window ?: return@LaunchedEffect
-        if (pipMode && !wasPip) {
-            val attrs = window.attributes
-            attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            window.attributes = attrs
-        } else if (!pipMode && wasPip) {
-            val attrs = window.attributes
-            attrs.screenBrightness = brightness
-            window.attributes = attrs
-        }
-        wasPip = pipMode
-    }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -165,6 +114,59 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     val latestDuration by rememberUpdatedState(duration)
     var brightness by remember {
         mutableFloatStateOf(runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f).coerceIn(0.02f, 1f))
+    }
+
+    // Pause on screen-off and resume only if playback was active before locking.
+    DisposableEffect(player, context) {
+        var resumeAfterUnlock = false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        resumeAfterUnlock = latestPlaying
+                        if (resumeAfterUnlock) {
+                            player.setPaused(true)
+                            playing = false
+                        }
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        if (resumeAfterUnlock) {
+                            player.setPaused(false)
+                            playing = true
+                            resumeAfterUnlock = false
+                        }
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, android.content.Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+
+    // Brightness set by gestures is player-window-only. PiP returns to system brightness.
+    var wasPip by remember { mutableStateOf(false) }
+    LaunchedEffect(pipMode) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (pipMode && !wasPip) {
+            val attrs = window.attributes
+            attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = attrs
+        } else if (!pipMode && wasPip) {
+            val attrs = window.attributes
+            attrs.screenBrightness = brightness
+            window.attributes = attrs
+        }
+        wasPip = pipMode
     }
 
     DisposableEffect(player, uri) {
@@ -381,90 +383,97 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
         }
 
         if (controlsVisible && !pipMode) {
-            Column(Modifier.fillMaxSize()) {
+            // Floating, glass-style controls inspired by the supplied reference.
+            Box(Modifier.fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .78f), Color.Transparent)))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp)
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(Color.Black.copy(alpha = .48f))
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Text("‹", color = Color.White, fontSize = 32.sp,
-                        modifier = Modifier.clickable { onBack() }.padding(end = 14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(displayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(uri.substringAfterLast('/').take(48), color = Color.LightGray, fontSize = 11.sp, maxLines = 1)
-                    }
-                    Text("↻", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable {
+                    FloatingPlayerButton("☷", "更多控制") { activeTool = "更多控制" }
+                    FloatingPlayerButton("1×", "倍速") { activeTool = "倍速" }
+                    FloatingPlayerButton("▣", "截屏") { player.command("screenshot"); gestureHint = "已截屏" }
+                    FloatingPlayerButton("♫", "音轨") { activeTool = "音轨" }
+                    FloatingPlayerButton("▱", "旋转") {
                         landscape = !landscape
                         activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    }.padding(8.dp))
-                    Text("⋮", color = Color.White, fontSize = 25.sp, modifier = Modifier.clickable { activeTool = "更多控制" }.padding(8.dp))
-                }
-
-                Spacer(Modifier.weight(1f))
-                if (!ready) {
-                    Text("libmpv 初始化失败，请检查运行日志", color = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally).padding(12.dp))
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val queueIndex = queue.indexOf(uri)
-                        Text("上一部", color = if (queueIndex > 0) Color.White else PlayerMuted.copy(alpha = .35f),
-                            modifier = Modifier.clickable(enabled = queueIndex > 0) { onSelectMedia(queue[queueIndex - 1]) }.padding(8.dp))
-                        Text("−10", color = Color.White, fontSize = 13.sp, modifier = Modifier.clickable { player.seekTo((position - 10f).coerceAtLeast(0f).toDouble()) }.padding(16.dp))
-                        Box(
-                            Modifier.size(58.dp).background(Color.White.copy(alpha = .18f), CircleShape)
-                                .clickable {
-                                    playing = !playing
-                                    player.setPaused(!playing)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(if (playing) "Ⅱ" else "▶", color = Color.White, fontSize = 24.sp)
-                        }
-                        Text("+10", color = Color.White, fontSize = 13.sp, modifier = Modifier.clickable { player.seekTo((position + 10f).coerceAtMost(duration).toDouble()) }.padding(16.dp))
-                        Text("下一部", color = if (queueIndex >= 0 && queueIndex < queue.lastIndex) Color.White else PlayerMuted.copy(alpha = .35f),
-                            modifier = Modifier.clickable(enabled = queueIndex >= 0 && queueIndex < queue.lastIndex) { onSelectMedia(queue[queueIndex + 1]) }.padding(8.dp))
                     }
+                    FloatingPlayerButton("›", "更多") { activeTool = "更多控制" }
                 }
 
-                Column(
-                    Modifier.fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color.Black.copy(alpha = .82f))
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 12.dp)
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(Color.Black.copy(alpha = .48f))
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    FloatingPlayerButton("▧", "投屏") { activeTool = "投屏" }
+                    FloatingPlayerButton("♫", "音轨") { activeTool = "音轨" }
+                    FloatingPlayerButton("▤", "字幕") { activeTool = "字幕" }
+                    FloatingPlayerButton("硬解+", "解码") { activeTool = "解码" }
+                    FloatingPlayerButton("⋮", "更多") { activeTool = "更多控制" }
+                }
+
+                if (!ready) {
+                    Text("libmpv 初始化失败，请检查运行日志", color = Color.White,
+                        modifier = Modifier.align(Alignment.Center).padding(12.dp))
+                }
+
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatTime(position), color = Color.White, fontSize = 13.sp)
+                        Text("-${formatTime((duration - position).coerceAtLeast(0f))}", color = Color.White, fontSize = 13.sp)
+                    }
                     Slider(
                         value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
                         onValueChange = { position = it },
                         onValueChangeFinished = { player.seekTo(position.toDouble()) },
                         valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
                         enabled = ready && duration > 0f,
+                        modifier = Modifier.height(28.dp),
                         colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
+                            thumbColor = Color(0xFF83DCCB),
                             activeTrackColor = Color(0xFF83DCCB),
-                            inactiveTrackColor = Color.White.copy(alpha = .28f)
+                            inactiveTrackColor = Color.White.copy(alpha = .42f)
                         )
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatTime(position), color = Color.White, fontSize = 11.sp)
-                        Text(formatTime(duration), color = Color.White, fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (leftHanded) Arrangement.Start else Arrangement.SpaceEvenly) {
-                        PlayerTool("字幕") { activeTool = "字幕" }
-                        PlayerTool("音轨") { activeTool = "音轨" }
-                        PlayerTool("倍速") { activeTool = "倍速" }
-                        PlayerTool("画面比例") { activeTool = "画面" }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        PlayerTool("更多控制") { activeTool = "更多控制" }
-                        PlayerTool(if (leftHanded) "左手势" else "右手势") { leftHanded = !leftHanded }
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val queueIndex = queue.indexOf(uri)
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                            Text("◀|", color = Color.White, fontSize = 25.sp,
+                                modifier = Modifier.clickable(enabled = queueIndex > 0) { onSelectMedia(queue[queueIndex - 1]) }.padding(12.dp))
+                        }
+                        Box(Modifier.size(62.dp).background(Color.Black.copy(alpha = .38f), CircleShape)
+                            .clickable { playing = !playing; player.setPaused(!playing) }, contentAlignment = Alignment.Center) {
+                            Text(if (playing) "Ⅱ" else "▶", color = Color.White, fontSize = 29.sp)
+                        }
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            Text("|▶", color = Color.White, fontSize = 25.sp,
+                                modifier = Modifier.clickable(enabled = queueIndex >= 0 && queueIndex < queue.lastIndex) { onSelectMedia(queue[queueIndex + 1]) }.padding(12.dp))
+                        }
                     }
                 }
+
+                Row(
+                    Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 104.dp)
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(Color.Black.copy(alpha = .48f))
+                        .padding(horizontal = 7.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FloatingPlayerButton("↔", "画面比例") { activeTool = "画面" }
+                    FloatingPlayerButton("▣", "画中画") { (activity as? MainActivity)?.enterPipFromPlayer() }
+                }
+
+                Text("‹", color = Color.White, fontSize = 31.sp,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp).clickable { onBack() })
+                Text(displayName, color = Color.White, fontSize = 14.sp, maxLines = 1,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 54.dp, end = 190.dp, top = 20.dp))
             }
         }
     }
@@ -545,6 +554,19 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             titleContentColor = Color.White,
             textContentColor = PlayerMuted
         )
+    }
+}
+
+@Composable
+private fun FloatingPlayerButton(icon: String, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape)
+            .background(Color.Black.copy(alpha = .28f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(icon, color = Color.White, fontSize = if (icon.length > 2) 12.sp else 23.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
