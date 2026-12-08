@@ -200,7 +200,8 @@ private fun MyPlayerApp(initialUri: String?) {
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
                     onPlayDemo = { currentUri = it },
-                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" }
+                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" },
+                    onPlayHistory = { currentUri = it }
                 )
                 "文件" -> FileSection(
                     modifier = Modifier.padding(padding), media = library, status = scanMessage,
@@ -216,7 +217,8 @@ private fun MyPlayerApp(initialUri: String?) {
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
                     onPlayDemo = { currentUri = it },
-                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" }
+                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" },
+                    onPlayHistory = { currentUri = it }
                 )
             }
         }
