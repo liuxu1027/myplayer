@@ -495,6 +495,41 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
         }
     }
 
+    if (infoPanelVisible && !pipMode) {
+        Column(
+            Modifier.align(Alignment.CenterStart)
+                .padding(start = 14.dp, top = 66.dp, bottom = 112.dp)
+                .widthIn(max = 370.dp)
+                .fillMaxWidth(0.88f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xE8172232))
+                .padding(16.dp)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("ⓘ  视频信息", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("×", color = Color.White, fontSize = 26.sp, modifier = Modifier.clickable { infoPanelVisible = false }.padding(horizontal = 8.dp))
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = .18f))
+            Text(displayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            PlayerInfoRow("媒体类型", mediaMime.ifBlank { "未知" })
+            PlayerInfoRow("画面比例", String.format(java.util.Locale.US, "%.2f:1", videoAspect))
+            PlayerInfoRow("文件大小", if (fileSize >= 0L) formatFileSize(fileSize) else "未知")
+            PlayerInfoRow("总时长", formatTime(duration))
+            PlayerInfoRow("当前进度", "${formatTime(position)} / ${formatTime(duration)}")
+            HorizontalDivider(color = Color.White.copy(alpha = .14f))
+            Text("轨道信息", color = PlayerAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            val audioTracks = tracks.filter { it.type == "audio" }
+            val subtitleTracks = tracks.filter { it.type == "sub" }
+            PlayerInfoRow("音频轨道", if (audioTracks.isEmpty()) "无 / 读取中" else "${audioTracks.size} 条")
+            PlayerInfoRow("字幕轨道", if (subtitleTracks.isEmpty()) "无 / 读取中" else "${subtitleTracks.size} 条")
+            val decoder = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).getString("hwdec", "auto-safe") ?: "auto-safe"
+            val decoderLabel = if (displayName.substringAfterLast('.', "").lowercase() in listOf("mkv", "webm")) "软件解码（容器兼容策略）" else when (decoder) { "no" -> "软件解码"; "auto" -> "自动硬件解码"; "auto-safe" -> "安全自动解码"; else -> decoder }
+            PlayerInfoRow("解码偏好", decoderLabel)
+        }
+    }
+
     if (!pipMode) activeTool?.let { tool ->
         val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
         val options = when (tool) {
