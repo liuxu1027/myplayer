@@ -412,10 +412,10 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FloatingPlayerButton("▧", "投屏") { activeTool = "投屏" }
+                    FloatingPlayerButton("▧", "投屏") { activeTool = "更多控制" }
                     FloatingPlayerButton("♫", "音轨") { activeTool = "音轨" }
                     FloatingPlayerButton("▤", "字幕") { activeTool = "字幕" }
-                    FloatingPlayerButton("硬解+", "解码") { activeTool = "解码" }
+                    FloatingPlayerButton("硬解+", "解码") { activeTool = "更多控制" }
                     FloatingPlayerButton("⋮", "更多") { activeTool = "更多控制" }
                 }
 
@@ -467,7 +467,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FloatingPlayerButton("↔", "画面比例") { activeTool = "画面" }
-                    FloatingPlayerButton("▣", "画中画") { (activity as? MainActivity)?.enterPipFromPlayer() }
+                    FloatingPlayerButton("▣", "画中画") { if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()) } }
                 }
 
                 Text("‹", color = Color.White, fontSize = 31.sp,
