@@ -203,6 +203,11 @@ private fun MyPlayerApp(initialUri: String?) {
                     onOpenCategory = { requestedMediaFilter = it; selectedTab = "空间" },
                     onPlayHistory = { currentUri = it }
                 )
+                "空间" -> FileSection(
+                    modifier = Modifier.padding(padding), media = library, status = scanMessage,
+                    onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
+                    onPick = openVideoPicker, onPlay = { currentUri = it }, initialFilter = requestedMediaFilter
+                )
                 "文件" -> FileSection(
                     modifier = Modifier.padding(padding), media = library, status = scanMessage,
                     onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
