@@ -32,6 +32,7 @@ class MpvPlayer {
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeLoad(uri: String)
     private external fun nativeAddSubtitle(path: String): Boolean
+    private external fun nativeScreenshotToFile(path: String): Boolean
     private external fun nativeLoadConfigFile(path: String): Boolean
     private external fun nativeSetProperty(name: String, value: String)
     private external fun nativeGetTracks(): Array<String>
@@ -72,6 +73,13 @@ class MpvPlayer {
      * cannot be added, so the UI can show "已加载" or a failure hint.
      */
     fun addSubtitle(path: String): Boolean = if (initialized) nativeAddSubtitle(path) else false
+
+    /**
+     * Round-2: saves the current frame to [path] via mpv's
+     * screenshot-to-file command. Returns true only when mpv reports
+     * success, so the UI can copy it into the public album or show an error.
+     */
+    fun screenshotToFile(path: String): Boolean = if (initialized) nativeScreenshotToFile(path) else false
 
     /**
      * Loads an mpv.conf at [path] via mpv_load_config_file. Returns true on
