@@ -637,8 +637,17 @@ private fun scanMediaLibrary(context: android.content.Context): List<LibraryMedi
                 val mime = cursor.getString(mimeCol) ?: ""
                 val folder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
                 val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
-                val uri = android.content.ContentUris.withAppendedId(collection, id).toString()
-                result.add(LibraryMedia(uri, name, folder, mime, duration))
+                val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val mediaType = cursor.getInt(mediaTypeCol)
+                val mediaCollection = when (mediaType) {
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    else -> null
+                }
+                if (mediaCollection != null) {
+                    val uri = android.content.ContentUris.withAppendedId(mediaCollection, id).toString()
+                    result.add(LibraryMedia(uri, name, folder, mime, duration))
+                }
             }
         }
     }
