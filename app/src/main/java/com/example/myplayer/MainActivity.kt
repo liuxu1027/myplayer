@@ -333,7 +333,7 @@ private fun HomeScreen(
                 Text("让每一部影片，都有自己的空间", color = Muted, fontSize = 12.sp)
             }
             Image(
-                painter = painterResource(id = R.drawable.ic_launcher),
+                painter = painterResource(id = R.drawable.ic_launcher_vector),
                 contentDescription = "MyPlayer",
                 modifier = Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
             )
