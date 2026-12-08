@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -163,14 +164,58 @@ fun PlayerScreen(
     var abEnd by remember(uri) { mutableFloatStateOf(-1f) }
     var timerMinutes by remember { mutableIntStateOf(0) }
     var timerActive by remember { mutableStateOf(false) }
+    var timerEndMs by remember { mutableLongStateOf(0L) }
+    var timerRemainingSec by remember { mutableIntStateOf(0) }
+    // Round-2：倍速按钮显示当前值；画面比例循环（0=适应 1=拉伸 2=裁剪）；更多改内联展开
+    var speedLabel by remember { mutableStateOf(playerPrefs.getString("speed", "1.0") ?: "1.0") }
+    var aspectMode by remember { mutableIntStateOf(0) }
+    var moreExpanded by remember { mutableStateOf(false) }
+    var moreSub by remember { mutableStateOf<String?>(null) }
+    var gestureHintDurationMs by remember { mutableLongStateOf(850L) }
     var leftHanded by remember { mutableStateOf(false) }
     var backgroundAudio by remember(uri) { mutableStateOf(false) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
-    LaunchedEffect(gestureHint, seekPreview) {
+    LaunchedEffect(gestureHint, seekPreview, gestureHintDurationMs) {
         if (gestureHint.isNotBlank() && seekPreview < 0f) {
-            delay(850)
+            delay(gestureHintDurationMs)
             gestureHint = ""
+            gestureHintDurationMs = 850L
+        }
+    }
+    // Round-2 截屏：mpv 先存到应用私有目录（一定能写），再复制进系统相册 Pictures/Screenshots，提示完整路径
+    val takeScreenshot = {
+        scope.launch {
+            gestureHint = "正在保存截屏…"
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(context.filesDir, "screenshots").apply { if (!exists()) mkdirs() }
+                    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                    val stage = java.io.File(dir, "MyPlayer_$stamp.png")
+                    if (!player.screenshotToFile(stage.absolutePath)) return@runCatching "截屏失败：mpv 未能保存画面"
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, stage.name)
+                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                        if (android.os.Build.VERSION.SDK_INT >= 29) {
+                            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Screenshots")
+                            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+                    val collection = if (android.os.Build.VERSION.SDK_INT >= 29) android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    val dest = context.contentResolver.insert(collection, values)
+                        ?: return@runCatching "截屏失败：无法创建相册文件"
+                    context.contentResolver.openOutputStream(dest)?.use { out -> stage.inputStream().use { it.copyTo(out) } }
+                        ?: return@runCatching "截屏失败：无法写入相册"
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        context.contentResolver.update(dest, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                    }
+                    stage.delete()
+                    "已保存到 Pictures/Screenshots/${stage.name}"
+                }.getOrElse { "截屏失败：${it.localizedMessage ?: it.javaClass.simpleName}" }
+            }
+            gestureHintDurationMs = 4000L
+            gestureHint = saved
         }
     }
     var videoZoom by remember { mutableFloatStateOf(0f) }
@@ -383,16 +428,22 @@ fun PlayerScreen(
                 if (fresh != tracks) tracks = fresh
             }
             if (abStart >= 0f && abEnd > abStart && position >= abEnd) player.seekTo(abStart.toDouble())
+            // 定时倒计时显示：每秒刷新剩余秒数
+            if (timerActive && timerEndMs > 0L) {
+                timerRemainingSec = ((timerEndMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L).toInt()
+            }
             delay(1000)
         }
     }
 
-    LaunchedEffect(controlsVisible, playing, infoPanelVisible) {
-        if (controlsVisible && playing && !infoPanelVisible) {
+    LaunchedEffect(controlsVisible, playing, infoPanelVisible, moreExpanded) {
+        if (controlsVisible && playing && !infoPanelVisible && !moreExpanded) {
             delay(4500)
             controlsVisible = false
         }
     }
+    // 更多面板展开时按返回先收起面板，不直接退出播放器
+    BackHandler(enabled = moreExpanded) { moreExpanded = false; moreSub = null }
 
     LaunchedEffect(uri) {
         fileSize = runCatching {
@@ -402,14 +453,17 @@ fun PlayerScreen(
         }.getOrDefault(-1L)
     }
 
-    LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0 } }
+    LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0 } }
+
+    // 切歌回到适应比例（新视频的 keepaspect/override 由初始化恢复默认）
+    LaunchedEffect(uri) { aspectMode = 0 }
 
     // 手势层挂在最外层全屏容器上（原来挂在视频 Surface 上，黑边区域收不到手势）。
     // 两个 pointerInput 的顺序有讲究：拖拽在链上位于点按内侧，主流程（Main）先跑到拖拽，
     // 此时 down 是否被消费只反映子控件（按钮/进度条）；点按随后才消费 down。
     // 所以拖拽层用 down.isConsumed 判断手势是否落在子控件上，落在控件上就让给控件。
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black)
+        Modifier.fillMaxSize().background(Color.Black).clipToBounds()
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { controlsVisible = !controlsVisible },
@@ -512,8 +566,19 @@ fun PlayerScreen(
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
         val fittedWidth = if (containerAspect > videoAspect) maxHeight * videoAspect else maxWidth
         val fittedHeight = if (containerAspect > videoAspect) maxHeight else maxWidth / videoAspect
+        // Round-2 画面比例循环：0=适应（黑边），1=拉伸填满，2=裁剪填满（超出的部分由外层 clipToBounds 裁掉）
+        val videoBoxWidth = when (aspectMode) {
+            1 -> maxWidth
+            2 -> if (containerAspect > videoAspect) maxWidth else maxHeight * videoAspect
+            else -> fittedWidth
+        }
+        val videoBoxHeight = when (aspectMode) {
+            1 -> maxHeight
+            2 -> if (containerAspect > videoAspect) maxWidth / videoAspect else maxHeight
+            else -> fittedHeight
+        }
         key(uri) { AndroidView(
-            modifier = Modifier.size(fittedWidth, fittedHeight).align(Alignment.Center),
+            modifier = Modifier.size(videoBoxWidth, videoBoxHeight).align(Alignment.Center),
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -580,13 +645,13 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    FloatingPlayerButton("1×", "倍速") { activeTool = "倍速" }
-                    FloatingPlayerButton("▣", "截屏") { player.command("screenshot"); gestureHint = "已截屏" }
+                    FloatingPlayerButton("${speedLabel.removeSuffix(".0")}×", "倍速") { activeTool = "倍速" }
+                    FloatingPlayerButton("▣", "截屏") { takeScreenshot() }
                     FloatingPlayerButton("▱", "旋转") {
                         landscape = !landscape
                         activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     }
-                    FloatingPlayerButton("›", "更多") { activeTool = "更多控制" }
+                    FloatingPlayerButton("›", "更多") { moreExpanded = !moreExpanded; if (!moreExpanded) moreSub = null }
                 }
 
                 Row(
@@ -600,6 +665,67 @@ fun PlayerScreen(
                     FloatingPlayerButton("ⓘ", "视频信息") { infoPanelVisible = !infoPanelVisible; controlsVisible = true }
                     FloatingPlayerButton("♫", "音轨与声道") { activeTool = "音轨" }
                     FloatingPlayerButton("▤", "字幕") { subtitleSettingsVisible = true; controlsVisible = true }
+                }
+
+                // Round-2 更多：点 › 就地展开（不弹新窗口），每行带当前状态；子项（定时/画面缩放）在面板内再展开
+                if (moreExpanded) {
+                    Column(
+                        Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 150.dp)
+                            .widthIn(max = 300.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.Black.copy(alpha = .78f))
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    ) {
+                        MoreRow("循环", if (loopEnabled) "开" else "关") {
+                            loopEnabled = !loopEnabled
+                            player.setProperty("loop-file", if (loopEnabled) "inf" else "no")
+                        }
+                        MoreRow("定时", if (timerActive) "还剩 ${timerRemainingSec / 60} 分钟" else "未设置") {
+                            moreSub = if (moreSub == "定时") null else "定时"
+                        }
+                        if (moreSub == "定时") {
+                            listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
+                                MoreRow("　$mins 分钟后停止", "") {
+                                    timerMinutes = mins; timerActive = true
+                                    timerEndMs = System.currentTimeMillis() + mins * 60_000L
+                                    timerRemainingSec = mins * 60
+                                    moreSub = null
+                                }
+                            }
+                            MoreRow("　取消定时", "") {
+                                timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0; moreSub = null
+                            }
+                        }
+                        MoreRow("AB重复", if (abEnd >= 0f) "已启用" else if (abStart >= 0f) "A 点已设" else "未设置") {
+                            if (abStart < 0f || abEnd >= 0f) { abStart = position; abEnd = -1f } else {
+                                abEnd = position.coerceAtLeast(abStart + 0.5f)
+                                player.setProperty("ab-loop-a", abStart.toString())
+                                player.setProperty("ab-loop-b", abEnd.toString())
+                            }
+                        }
+                        MoreRow("截屏", "存到 Pictures/Screenshots") { takeScreenshot() }
+                        MoreRow("后台播放", if (backgroundAudio) "开" else "关") {
+                            backgroundAudio = !backgroundAudio
+                            player.setProperty("vid", if (backgroundAudio) "no" else "auto")
+                        }
+                        MoreRow("旋转屏幕", if (landscape) "横屏" else "竖屏") {
+                            landscape = !landscape
+                            activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
+                        MoreRow("切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
+                        MoreRow("画面缩放", if (videoZoom == 0f) "默认" else "%.2f×".format(kotlin.math.pow(2f, videoZoom))) {
+                            moreSub = if (moreSub == "画面缩放") null else "画面缩放"
+                        }
+                        if (moreSub == "画面缩放") {
+                            listOf("放大 1.25×" to "0.3219", "放大 1.5×" to "0.585", "放大 2×" to "1.0", "缩小 0.75×" to "-0.415", "恢复默认缩放" to "0").forEach { option ->
+                                MoreRow("　${option.first}", "") {
+                                    player.setProperty("video-zoom", option.second)
+                                    videoZoom = option.second.toFloatOrNull() ?: 0f
+                                    moreSub = null
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (initState == 2) {
@@ -620,19 +746,29 @@ fun PlayerScreen(
                         Text(formatTime(position), color = Color.White, fontSize = 13.sp)
                         Text("-${formatTime((duration - position).coerceAtLeast(0f))}", color = Color.White, fontSize = 13.sp)
                     }
-                    Slider(
-                        value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
-                        onValueChange = { position = it },
-                        onValueChangeFinished = { player.seekTo(position.toDouble()) },
-                        valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
-                        enabled = ready && duration > 0f,
-                        modifier = Modifier.height(28.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFF83DCCB),
-                            activeTrackColor = Color(0xFF83DCCB),
-                            inactiveTrackColor = Color.White.copy(alpha = .42f)
+                    // Round-2 细线进度条：Slider 只保留 28dp 触摸与拖动行为，轨道与滑块透明，细线另画
+                    Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .42f)))
+                        val progressFrac = if (duration > 0f) (position / duration).coerceIn(0f, 1f) else 0f
+                        Box(Modifier.fillMaxWidth().height(3.dp), contentAlignment = Alignment.CenterStart) {
+                            Box(Modifier.fillMaxWidth(progressFrac).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF83DCCB))) {
+                                Box(Modifier.size(4.dp, 14.dp).align(Alignment.CenterEnd).background(Color(0xFF83DCCB), RoundedCornerShape(2.dp)))
+                            }
+                        }
+                        Slider(
+                            value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
+                            onValueChange = { position = it },
+                            onValueChangeFinished = { player.seekTo(position.toDouble()) },
+                            valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
+                            enabled = ready && duration > 0f,
+                            modifier = Modifier.fillMaxSize(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.Transparent,
+                                activeTrackColor = Color.Transparent,
+                                inactiveTrackColor = Color.Transparent
+                            )
                         )
-                    )
+                    }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         val queueIndex = queue.indexOf(uri)
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
@@ -657,7 +793,15 @@ fun PlayerScreen(
                         .padding(horizontal = 7.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FloatingPlayerButton("↔", "画面比例") { activeTool = "画面" }
+                    FloatingPlayerButton(listOf("适应", "拉伸", "裁剪")[aspectMode], "画面比例") {
+                        aspectMode = (aspectMode + 1) % 3
+                        when (aspectMode) {
+                            1 -> { player.setProperty("keepaspect", "no"); player.setProperty("video-aspect-override", "no") }
+                            2 -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", String.format(java.util.Locale.US, "%.4f", containerAspect)) }
+                            else -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", playerPrefs.getString("video-aspect-override", "no") ?: "no") }
+                        }
+                        gestureHint = "画面比例：${listOf("适应", "拉伸", "裁剪")[aspectMode]}"
+                    }
                     FloatingPlayerButton("▣", "画中画") { if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build()) } }
                 }
 
@@ -763,7 +907,6 @@ fun PlayerScreen(
         val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
         val options = when (tool) {
             "倍速" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
-            "画面" -> listOf("保持原始比例" to "no", "放大 1.25×" to "zoom:0.3219", "放大 1.5×" to "zoom:0.585", "放大 2×" to "zoom:1.0", "缩小 0.75×" to "zoom:-0.415", "恢复默认缩放" to "zoom:0")
             else -> emptyList()
         }
         AlertDialog(
@@ -801,39 +944,15 @@ fun PlayerScreen(
                                 Text(title, color = if (track.selected) PlayerAccent else Color.White)
                             }
                         }
-                    } else if (tool == "倍速" || tool == "画面") {
+                    } else if (tool == "倍速") {
                         options.forEach { option ->
                             Row(Modifier.fillMaxWidth().clickable {
-                                if (tool == "倍速") {
-                                    player.setProperty("speed", option.second)
-                                } else if (option.second.startsWith("zoom:")) {
-                                    player.setProperty("video-zoom", option.second.substringAfter(':'))
-                                } else {
-                                    player.setProperty("video-aspect-override", "no")
-                                }
+                                player.setProperty("speed", option.second)
+                                speedLabel = option.second
+                                playerPrefs.edit().putString("speed", option.second).apply()
                                 activeTool = null
                             }.padding(vertical = 12.dp)) { Text(option.first, color = Color.White) }
                         }
-                    } else if (tool == "更多控制") {
-                        listOf("循环", "定时", "AB重复", "截屏", "后台播放", "旋转屏幕", "切换左右手势").forEach { action ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                when (action) {
-                                    "循环" -> { loopEnabled = !loopEnabled; player.setProperty("loop-file", if (loopEnabled) "inf" else "no"); activeTool = null }
-                                    "定时" -> activeTool = "定时"
-                                    "AB重复" -> { if (abStart < 0f || abEnd >= 0f) { abStart = position; abEnd = -1f } else { abEnd = position.coerceAtLeast(abStart + 0.5f); player.setProperty("ab-loop-a", abStart.toString()); player.setProperty("ab-loop-b", abEnd.toString()); activeTool = null } }
-                                    "截屏" -> { player.command("screenshot"); activeTool = null }
-                                    "后台播放" -> { backgroundAudio = !backgroundAudio; player.setProperty("vid", if (backgroundAudio) "no" else "auto"); activeTool = null }
-                                    "旋转屏幕" -> { landscape = !landscape; activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; activeTool = null }
-                                    "切换左右手势" -> { leftHanded = !leftHanded; activeTool = null }
-                                }
-                            }.padding(vertical = 12.dp)) { Text(action, color = Color.White) }
-                        }
-                        if (abStart >= 0f) Text(if (abEnd < 0f) "A 点已设置，再点一次设置 B 点" else "AB 循环已启用", color = PlayerMuted, fontSize = 11.sp)
-                    } else if (tool == "定时") {
-                        listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
-                            Row(Modifier.fillMaxWidth().clickable { timerMinutes = mins; timerActive = true; activeTool = null }.padding(vertical = 12.dp)) { Text(mins.toString() + " 分钟后停止", color = Color.White) }
-                        }
-                        Row(Modifier.fillMaxWidth().clickable { timerActive = false; timerMinutes = 0; activeTool = null }.padding(vertical = 12.dp)) { Text("取消定时", color = Color.White) }
                     } else {
                         Row(Modifier.fillMaxWidth().clickable {
                             player.setPaused(true); playing = false; activeTool = null
@@ -872,6 +991,18 @@ private fun formatFileSize(bytes: Long): String {
 }
 
 @Composable
+private fun MoreRow(label: String, state: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        if (state.isNotBlank()) Text(state, color = PlayerAccent, fontSize = 12.sp)
+    }
+}
+
+@Composable
 private fun FloatingPlayerButton(icon: String, description: String, onClick: () -> Unit) {
     Box(
         Modifier.size(48.dp).clip(CircleShape)
@@ -879,7 +1010,7 @@ private fun FloatingPlayerButton(icon: String, description: String, onClick: () 
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(icon, color = Color.White, fontSize = if (icon.length > 2) 12.sp else 23.sp,
+        Text(icon, color = Color.White, fontSize = if (icon.length > 2) 12.sp else if (icon.length == 2 && icon[0].code > 0x4E00) 14.sp else 23.sp,
             fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
