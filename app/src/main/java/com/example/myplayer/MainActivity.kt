@@ -323,6 +323,8 @@ private fun HomeScreen(
     var customSpaces by remember { mutableStateOf(spacePrefs.getStringSet("custom", emptySet())?.toList() ?: emptyList()) }
     var addSpace by remember { mutableStateOf(false) }
     var spaceName by remember { mutableStateOf("") }
+    var history by remember { mutableStateOf(readPlaybackHistory(recentPrefs.getString("items", "[]"))) }
+    var showHistory by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 24.dp)
@@ -340,7 +342,10 @@ private fun HomeScreen(
         }
 
         Spacer(Modifier.height(26.dp))
-        Text("继续播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("继续播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("播放记录  ›", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { history = readPlaybackHistory(recentPrefs.getString("items", "[]")); showHistory = true }.padding(6.dp))
+        }
         Spacer(Modifier.height(12.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
@@ -378,6 +383,7 @@ private fun HomeScreen(
             Text("探索你的影片", color = Muted, fontSize = 11.sp)
         }
         Spacer(Modifier.height(12.dp))
+        OutlinedTextField(value = searchText, onValueChange = { searchText = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, placeholder = { Text("搜索媒体名称") }, leadingIcon = { Text("⌕") })
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -393,7 +399,7 @@ private fun HomeScreen(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf("全部媒体", "待整理") + customSpaces).forEach { name ->
-                AssistChip(onClick = { onOpenLocal() }, label = { Text(name) })
+                AssistChip(onClick = { if (name == "全部媒体" || name == "待整理") onOpenLocal() else onOpenCategory(name) }, label = { Text(name) })
             }
         }
 
@@ -418,6 +424,16 @@ private fun HomeScreen(
             }
         }
     }
+    if (showHistory) {
+        AlertDialog(onDismissRequest = { showHistory = false }, title = { Text("播放记录") },
+            text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                if (history.isEmpty()) Text("还没有播放记录", color = Muted)
+                history.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).clickable { showHistory = false; onPlayHistory(item.first) }) { Text(item.second, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.third * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
+                    Text("×", color = Color(0xFFFF8888), fontSize = 22.sp, modifier = Modifier.clickable { history = history.filterNot { it.first == item.first }; recentPrefs.edit().putString("items", writePlaybackHistory(history)).apply() }.padding(10.dp))
+                }; HorizontalDivider(color = Color.White.copy(alpha = .07f)) }
+            } }, confirmButton = { TextButton(onClick = { history = emptyList(); recentPrefs.edit().putString("items", "[]").apply() }) { Text("清空记录") } }, dismissButton = { TextButton(onClick = { showHistory = false }) { Text("关闭") } }, containerColor = Panel)
+    }
     if (addSpace) {
         AlertDialog(
             onDismissRequest = { addSpace = false; spaceName = "" },
@@ -438,6 +454,13 @@ private fun HomeScreen(
 }
 
 @Composable
+private fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float>> = runCatching {
+    val array = org.json.JSONArray(raw ?: "[]")
+    (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { Triple(it.optString("uri"), it.optString("name"), it.optDouble("position", 0.0).toFloat()) } }.filter { it.first.isNotBlank() }
+}.getOrDefault(emptyList())
+
+private fun writePlaybackHistory(items: List<Triple<String, String, Float>>): String = org.json.JSONArray().apply { items.forEach { put(org.json.JSONObject().put("uri", it.first).put("name", it.second).put("position", it.third.toDouble())) } }.toString()
+
 private fun PosterItem(label: String, title: String, variant: Int, onClick: () -> Unit) {
     Column(Modifier.width(142.dp).clickable { onClick() }) {
         PosterArt(label, Modifier.fillMaxWidth().height(178.dp), variant)
@@ -485,6 +508,10 @@ private fun FileSection(
     onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit, initialFilter: String = "全部"
 ) {
     var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
+    var searchText by remember { mutableStateOf("") }
+    val categoryPrefs = remember { context.getSharedPreferences("media_spaces", android.content.Context.MODE_PRIVATE) }
+    val customCategories = remember { categoryPrefs.getStringSet("custom", emptySet())?.toList() ?: emptyList() }
+    val assignmentPrefs = remember { context.getSharedPreferences("media_space_assignments", android.content.Context.MODE_PRIVATE) }
     val context = LocalContext.current
     val excludedPrefs = remember { context.getSharedPreferences("media_library", android.content.Context.MODE_PRIVATE) }
     var excludedFolders by remember { mutableStateOf(excludedPrefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()) }
@@ -531,8 +558,9 @@ private fun FileSection(
     val grouped = remember(media, filter, excludedFolders) {
         media.asSequence()
             .filter { item -> item.folder !in excludedFolders }
+            .filter { item -> searchText.isBlank() || item.name.contains(searchText.trim(), ignoreCase = true) }
             .filter { item ->
-                when (filter) {
+                if (filter in customCategories) filter in (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()) else when (filter) {
                     "视频" -> item.mime.startsWith("video/")
                     "音频" -> item.mime.startsWith("audio/")
                     "电影" -> item.mime.startsWith("video/") && item.duration >= 3_600_000L
@@ -558,7 +586,7 @@ private fun FileSection(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("全部", "视频", "音频", "电影", "电视剧", "纪录片").forEach { value ->
+            (listOf("全部", "视频", "音频", "电影", "电视剧", "纪录片") + customCategories).forEach { value ->
                 FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(value) })
             }
         }
@@ -614,7 +642,7 @@ private fun FileSection(
     }
     deleteMessage?.let { message -> AlertDialog(onDismissRequest = { deleteMessage = null }, title = { Text("文件操作") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { deleteMessage = null }) { Text("确定") } }, containerColor = Panel) }
     folderAction?.let { folder -> AlertDialog(onDismissRequest = { folderAction = null }, title = { Text("文件夹操作") }, text = { Text(folder) }, confirmButton = { TextButton(onClick = { val uris = media.filter { it.folder == folder }.map { it.uri }; folderAction = null; requestDelete(uris) }) { Text("删除文件夹内容", color = Color(0xFFFF7777)) } }, dismissButton = { Row { TextButton(onClick = { val updated = excludedFolders + folder; excludedFolders = updated; excludedPrefs.edit().putStringSet("excluded_folders", updated).apply(); folderAction = null }) { Text("排除此文件夹") }; TextButton(onClick = { folderAction = null }) { Text("取消") } } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
-    fileAction?.let { item -> AlertDialog(onDismissRequest = { fileAction = null }, title = { Text("删除媒体文件？") }, text = { Text("将请求系统授权删除：" + item.name) }, confirmButton = { TextButton(onClick = { fileAction = null; requestDelete(listOf(item.uri)) }) { Text("删除", color = Color(0xFFFF7777)) } }, dismissButton = { TextButton(onClick = { fileAction = null }) { Text("取消") } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
+    fileAction?.let { item -> AlertDialog(onDismissRequest = { fileAction = null }, title = { Text("媒体操作") }, text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { Text(item.name, color = Muted, fontSize = 12.sp); Text("加入自定义分类", color = Accent, modifier = Modifier.padding(vertical = 8.dp)); customCategories.forEach { category -> val selected = category in (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()); Row(Modifier.fillMaxWidth().clickable { val updated = (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()).toMutableSet().apply { if (selected) remove(category) else add(category) }; assignmentPrefs.edit().putStringSet(item.uri, updated).apply() }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = selected, onCheckedChange = { checked -> val updated = (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()).toMutableSet().apply { if (checked) add(category) else remove(category) }; assignmentPrefs.edit().putStringSet(item.uri, updated).apply() }); Text(category, color = Color.White) } } } }, confirmButton = { TextButton(onClick = { fileAction = null }) { Text("完成") } }, dismissButton = { TextButton(onClick = { fileAction = null; requestDelete(listOf(item.uri)) }) { Text("删除文件", color = Color(0xFFFF7777)) } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
 
 }
 
