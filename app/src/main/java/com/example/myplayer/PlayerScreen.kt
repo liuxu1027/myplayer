@@ -88,6 +88,10 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
     var videoAspect by remember { mutableFloatStateOf(16f / 9f) }
+    var videoWidth by remember { mutableIntStateOf(0) }
+    var videoHeight by remember { mutableIntStateOf(0) }
+    var videoFps by remember { mutableFloatStateOf(0f) }
+    var videoBitrate by remember { mutableLongStateOf(-1L) }
     var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var infoPanelVisible by remember { mutableStateOf(false) }
     var fileSize by remember { mutableLongStateOf(-1L) }
@@ -219,6 +223,14 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             val d = player.duration()
             val p = player.timePosition()
             val aspect = player.videoAspect()
+            val width = player.numericProperty("width")
+            val height = player.numericProperty("height")
+            val fps = player.numericProperty("container-fps")
+            val bitrate = player.numericProperty("video-bitrate")
+            if (width > 0.0) videoWidth = width.toInt()
+            if (height > 0.0) videoHeight = height.toInt()
+            if (fps > 0.0) videoFps = fps.toFloat()
+            if (bitrate > 0.0) videoBitrate = bitrate.toLong()
             if (aspect.isFinite() && aspect in 0.42..2.39) {
                 videoAspect = aspect.toFloat()
                 if (android.os.Build.VERSION.SDK_INT >= 26) runCatching { (activity as? MainActivity)?.updatePipAspect(aspect) }
@@ -515,7 +527,10 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             HorizontalDivider(color = Color.White.copy(alpha = .18f))
             Text(displayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
             PlayerInfoRow("媒体类型", mediaMime.ifBlank { "未知" })
+            PlayerInfoRow("视频分辨率", if (videoWidth > 0 && videoHeight > 0) "${videoWidth} × ${videoHeight}" else "读取中 / 不可用")
             PlayerInfoRow("画面比例", String.format(java.util.Locale.US, "%.2f:1", videoAspect))
+            PlayerInfoRow("帧率", if (videoFps > 0f) String.format(java.util.Locale.US, "%.3f fps", videoFps) else "读取中 / 不可用")
+            PlayerInfoRow("视频码率", if (videoBitrate > 0L) formatBitrate(videoBitrate) else "读取中 / 不可用")
             PlayerInfoRow("文件大小", if (fileSize >= 0L) formatFileSize(fileSize) else "未知")
             PlayerInfoRow("总时长", formatTime(duration))
             PlayerInfoRow("当前进度", "${formatTime(position)} / ${formatTime(duration)}")
@@ -523,8 +538,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             Text("轨道信息", color = PlayerAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             val audioTracks = tracks.filter { it.type == "audio" }
             val subtitleTracks = tracks.filter { it.type == "sub" }
-            PlayerInfoRow("音频轨道", if (audioTracks.isEmpty()) "无 / 读取中" else "${audioTracks.size} 条")
-            PlayerInfoRow("字幕轨道", if (subtitleTracks.isEmpty()) "无 / 读取中" else "${subtitleTracks.size} 条")
+            PlayerInfoRow("音频轨道", if (audioTracks.isEmpty()) "无 / 读取中" else "${audioTracks.size} 条 · " + (audioTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { "音轨 ${it.id}" } } } ?: "未选择"))
+            PlayerInfoRow("字幕轨道", if (subtitleTracks.isEmpty()) "无 / 读取中" else "${subtitleTracks.size} 条 · " + (subtitleTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { "字幕 ${it.id}" } } } ?: "未启用"))
             val decoder = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).getString("hwdec", "auto-safe") ?: "auto-safe"
             val decoderLabel = if (displayName.substringAfterLast('.', "").lowercase() in listOf("mkv", "webm")) "软件解码（容器兼容策略）" else when (decoder) { "no" -> "软件解码"; "auto" -> "自动硬件解码"; "auto-safe" -> "安全自动解码"; else -> decoder }
             PlayerInfoRow("解码偏好", decoderLabel)
@@ -629,6 +644,11 @@ private fun PlayerInfoRow(label: String, value: String) {
         Text(label, color = PlayerMuted, fontSize = 12.sp, modifier = Modifier.weight(0.38f))
         Text(value, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(0.62f))
     }
+}
+
+private fun formatBitrate(bitsPerSecond: Long): String {
+    return if (bitsPerSecond >= 1_000_000L) String.format(java.util.Locale.US, "%.2f Mbps", bitsPerSecond / 1_000_000.0)
+    else String.format(java.util.Locale.US, "%.0f kbps", bitsPerSecond / 1_000.0)
 }
 
 private fun formatFileSize(bytes: Long): String {
