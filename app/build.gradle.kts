@@ -32,8 +32,8 @@ android {
         applicationId = "com.example.myplayer"
         minSdk = 23
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         // Must match mpv-android's NDK r30 used to build libmpv.so.
         ndkVersion = "30.0.16248370"
 
