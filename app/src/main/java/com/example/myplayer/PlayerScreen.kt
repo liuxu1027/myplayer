@@ -249,8 +249,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                         private var lastHeight = 0
 
                         override fun surfaceCreated(holder: SurfaceHolder) {
-                            lastWidth = 0
-                            lastHeight = 0
+                            lastWidth = holder.surfaceFrame.width()
+                            lastHeight = holder.surfaceFrame.height()
                             if (holder.surface.isValid) {
                                 player.setSurface(holder.surface)
                             }
