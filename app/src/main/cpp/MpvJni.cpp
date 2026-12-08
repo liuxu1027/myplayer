@@ -284,6 +284,24 @@ Java_com_example_myplayer_player_MpvPlayer_nativeAddSubtitle(JNIEnv *env, jobjec
     return JNI_TRUE;
 }
 
+// Round-2: screenshot-to-file with an explicit path. The single-string
+// nativeCommand cannot express a two-argument command, so this mirrors
+// nativeAddSubtitle (args[] = {"screenshot-to-file", path, nullptr}).
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeScreenshotToFile(JNIEnv *env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !path) return JNI_FALSE;
+    const char *value = env->GetStringUTFChars(path, nullptr);
+    const char *args[] = {"screenshot-to-file", value, nullptr};
+    int result = mpv_command(g_mpv, args);
+    env->ReleaseStringUTFChars(path, value);
+    if (result < 0) {
+        LOGE("screenshot-to-file failed: %s", mpv_error_string(result));
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeLoadConfigFile(JNIEnv *env, jobject, jstring path) {
     std::lock_guard<std::mutex> lock(g_mutex);
