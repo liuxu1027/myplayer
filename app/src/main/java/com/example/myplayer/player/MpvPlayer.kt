@@ -71,6 +71,7 @@ class MpvPlayer {
     fun timePosition(): Double = if (initialized) nativeGetDouble("time-pos") else -1.0
     fun duration(): Double = if (initialized) nativeGetDouble("duration") else -1.0
     fun videoAspect(): Double = if (initialized) nativeGetDouble("video-params/aspect") else -1.0
+    fun numericProperty(property: String): Double = if (initialized) nativeGetDouble(property) else -1.0
     fun isPaused(): Boolean = initialized && nativeGetPaused()
 
     fun release() {
