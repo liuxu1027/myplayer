@@ -432,7 +432,9 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
 
                 Column(
                     Modifier.fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .88f))))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color.Black.copy(alpha = .82f))
                         .padding(horizontal = 18.dp, vertical = 12.dp)
                 ) {
                     Slider(
