@@ -4,4 +4,7 @@ build/
 **/build/
 local.properties
 *.iml
+*.jks
+*.keystore
+key.properties
 .DS_Store
