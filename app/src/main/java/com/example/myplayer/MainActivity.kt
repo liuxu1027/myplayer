@@ -309,7 +309,8 @@ private fun HomeScreen(
     onOpenUrl: () -> Unit,
     onOpenLocal: () -> Unit,
     onPlayDemo: (String) -> Unit,
-    onOpenCategory: (String) -> Unit = {}
+    onOpenCategory: (String) -> Unit = {},
+    onPlayHistory: (String) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val recentPrefs = remember { context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE) }
@@ -385,7 +386,6 @@ private fun HomeScreen(
             Text("探索你的影片", color = Muted, fontSize = 11.sp)
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(value = searchText, onValueChange = { searchText = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, placeholder = { Text("搜索媒体名称") }, leadingIcon = { Text("⌕") })
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -510,11 +510,11 @@ private fun FileSection(
     onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit, initialFilter: String = "全部"
 ) {
     var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
+    val context = LocalContext.current
     var searchText by remember { mutableStateOf("") }
     val categoryPrefs = remember { context.getSharedPreferences("media_spaces", android.content.Context.MODE_PRIVATE) }
     val customCategories = remember { categoryPrefs.getStringSet("custom", emptySet())?.toList() ?: emptyList() }
     val assignmentPrefs = remember { context.getSharedPreferences("media_space_assignments", android.content.Context.MODE_PRIVATE) }
-    val context = LocalContext.current
     val excludedPrefs = remember { context.getSharedPreferences("media_library", android.content.Context.MODE_PRIVATE) }
     var excludedFolders by remember { mutableStateOf(excludedPrefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()) }
     var folderAction by remember { mutableStateOf<String?>(null) }
@@ -584,6 +584,7 @@ private fun FileSection(
             Text("扫描", color = Accent, modifier = Modifier.clickable { onScan() }.padding(10.dp))
             Text("＋", color = Accent, fontSize = 23.sp, modifier = Modifier.clickable { onPick() }.padding(8.dp))
         }
+        OutlinedTextField(value = searchText, onValueChange = { searchText = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, placeholder = { Text("搜索媒体名称") }, leadingIcon = { Text("⌕") })
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
