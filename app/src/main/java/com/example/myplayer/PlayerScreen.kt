@@ -81,8 +81,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     }
 
     var ready by remember { mutableStateOf(false) }
-    var surfaceReady by remember { mutableStateOf(false) }
-    var mediaLoadStarted by remember { mutableStateOf(false) }
+    var surfaceReady by remember(uri) { mutableStateOf(false) }
+    var mediaLoadStarted by remember(uri) { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
     var position by remember { mutableFloatStateOf(0f) }
