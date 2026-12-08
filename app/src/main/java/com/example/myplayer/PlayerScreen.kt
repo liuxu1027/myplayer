@@ -92,6 +92,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var videoHeight by remember { mutableIntStateOf(0) }
     var videoFps by remember { mutableFloatStateOf(0f) }
     var videoBitrate by remember { mutableLongStateOf(-1L) }
+    var videoCodec by remember { mutableStateOf("") }
     var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var infoPanelVisible by remember { mutableStateOf(false) }
     var fileSize by remember { mutableLongStateOf(-1L) }
@@ -227,10 +228,12 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             val height = player.numericProperty("height")
             val fps = player.numericProperty("container-fps")
             val bitrate = player.numericProperty("video-bitrate")
+            val codec = player.stringProperty("video-codec")
             if (width > 0.0) videoWidth = width.toInt()
             if (height > 0.0) videoHeight = height.toInt()
             if (fps > 0.0) videoFps = fps.toFloat()
             if (bitrate > 0.0) videoBitrate = bitrate.toLong()
+            if (codec.isNotBlank()) videoCodec = codec
             if (aspect.isFinite() && aspect in 0.42..2.39) {
                 videoAspect = aspect.toFloat()
                 if (android.os.Build.VERSION.SDK_INT >= 26) runCatching { (activity as? MainActivity)?.updatePipAspect(aspect) }
@@ -428,7 +431,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     FloatingPlayerButton("▣", "截屏") { player.command("screenshot"); gestureHint = "已截屏" }
                     FloatingPlayerButton("▱", "旋转") {
                         landscape = !landscape
-                        activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     }
                     FloatingPlayerButton("›", "更多") { activeTool = "更多控制" }
                 }
@@ -511,22 +514,23 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
         Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.align(Alignment.CenterStart)
-                .padding(start = 14.dp, top = 66.dp, bottom = 112.dp)
-                .widthIn(max = 370.dp)
-                .fillMaxWidth(0.88f)
+                .padding(start = 10.dp, top = 58.dp, bottom = 92.dp)
+                .widthIn(max = 320.dp)
+                .fillMaxWidth(0.78f)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Color(0xE8172232))
-                .padding(16.dp)
+                .padding(horizontal = 11.dp, vertical = 9.dp)
                 .verticalScroll(androidx.compose.foundation.rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("ⓘ  视频信息", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("ⓘ  视频信息", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text("×", color = Color.White, fontSize = 26.sp, modifier = Modifier.clickable { infoPanelVisible = false }.padding(horizontal = 8.dp))
             }
             HorizontalDivider(color = Color.White.copy(alpha = .18f))
-            Text(displayName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            Text(displayName, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
             PlayerInfoRow("媒体类型", mediaMime.ifBlank { "未知" })
+            PlayerInfoRow("视频编码", videoCodec.ifBlank { "读取中 / 不可用" })
             PlayerInfoRow("视频分辨率", if (videoWidth > 0 && videoHeight > 0) "${videoWidth} × ${videoHeight}" else "读取中 / 不可用")
             PlayerInfoRow("画面比例", String.format(java.util.Locale.US, "%.2f:1", videoAspect))
             PlayerInfoRow("帧率", if (videoFps > 0f) String.format(java.util.Locale.US, "%.3f fps", videoFps) else "读取中 / 不可用")
@@ -535,7 +539,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             PlayerInfoRow("总时长", formatTime(duration))
             PlayerInfoRow("当前进度", "${formatTime(position)} / ${formatTime(duration)}")
             HorizontalDivider(color = Color.White.copy(alpha = .14f))
-            Text("轨道信息", color = PlayerAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("轨道信息", color = PlayerAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             val audioTracks = tracks.filter { it.type == "audio" }
             val subtitleTracks = tracks.filter { it.type == "sub" }
             PlayerInfoRow("音频轨道", if (audioTracks.isEmpty()) "无 / 读取中" else "${audioTracks.size} 条 · " + (audioTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { "音轨 ${it.id}" } } } ?: "未选择"))
@@ -641,8 +645,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
 @Composable
 private fun PlayerInfoRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = PlayerMuted, fontSize = 12.sp, modifier = Modifier.weight(0.38f))
-        Text(value, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(0.62f))
+        Text(label, color = PlayerMuted, fontSize = 11.sp, modifier = Modifier.weight(0.34f))
+        Text(value, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(0.66f))
     }
 }
 
