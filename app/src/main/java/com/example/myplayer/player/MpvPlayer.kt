@@ -28,6 +28,7 @@ class MpvPlayer {
     private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSeek(seconds: Double)
     private external fun nativeGetDouble(property: String): Double
+    private external fun nativeGetString(property: String): String?
     private external fun nativeGetPaused(): Boolean
     private external fun nativeDestroy()
 
@@ -72,6 +73,7 @@ class MpvPlayer {
     fun duration(): Double = if (initialized) nativeGetDouble("duration") else -1.0
     fun videoAspect(): Double = if (initialized) nativeGetDouble("video-params/aspect") else -1.0
     fun numericProperty(property: String): Double = if (initialized) nativeGetDouble(property) else -1.0
+    fun stringProperty(property: String): String = if (initialized) nativeGetString(property).orEmpty() else ""
     fun isPaused(): Boolean = initialized && nativeGetPaused()
 
     fun release() {
