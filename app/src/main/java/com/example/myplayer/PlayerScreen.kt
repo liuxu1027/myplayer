@@ -496,6 +496,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     }
 
     if (infoPanelVisible && !pipMode) {
+        Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.align(Alignment.CenterStart)
                 .padding(start = 14.dp, top = 66.dp, bottom = 112.dp)
@@ -527,6 +528,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             val decoder = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).getString("hwdec", "auto-safe") ?: "auto-safe"
             val decoderLabel = if (displayName.substringAfterLast('.', "").lowercase() in listOf("mkv", "webm")) "软件解码（容器兼容策略）" else when (decoder) { "no" -> "软件解码"; "auto" -> "自动硬件解码"; "auto-safe" -> "安全自动解码"; else -> decoder }
             PlayerInfoRow("解码偏好", decoderLabel)
+        }
         }
     }
 
