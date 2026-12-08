@@ -11,6 +11,10 @@ import android.view.SurfaceView
 import android.media.AudioManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -98,6 +102,32 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var fileSize by remember { mutableLongStateOf(-1L) }
     val mediaMime = remember(uri) { runCatching { context.contentResolver.getType(android.net.Uri.parse(uri)) }.getOrNull().orEmpty() }
     var activeTool by remember { mutableStateOf<String?>(null) }
+    var subtitleSettingsVisible by remember { mutableStateOf(false) }
+    val playerPrefs = remember { context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE) }
+    var subtitleScale by remember { mutableFloatStateOf(playerPrefs.getString("sub-scale", "1.0")?.toFloatOrNull() ?: 1f) }
+    var subtitleDelay by remember { mutableFloatStateOf(playerPrefs.getString("sub-delay", "0")?.toFloatOrNull() ?: 0f) }
+    var subtitlePosition by remember { mutableFloatStateOf(playerPrefs.getString("sub-pos", "100")?.toFloatOrNull() ?: 100f) }
+    var subtitleBorder by remember { mutableFloatStateOf(playerPrefs.getString("sub-border-size", "2.0")?.toFloatOrNull() ?: 2f) }
+    var subtitleBold by remember { mutableStateOf(playerPrefs.getString("sub-bold", "no") == "yes") }
+    var subtitleColor by remember { mutableStateOf(playerPrefs.getString("sub-color", "#FFFFFF") ?: "#FFFFFF") }
+    var externalSubtitleName by remember { mutableStateOf("") }
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        if (picked != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            kotlinx.coroutines.MainScope().launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val display = context.contentResolver.query(picked, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                        val ext = display?.substringAfterLast('.', "srt")?.lowercase()?.takeIf { it in listOf("srt","ass","ssa","vtt","sub","smi") } ?: "srt"
+                        val target = java.io.File(context.cacheDir, "external_subtitle_" + System.currentTimeMillis() + "." + ext)
+                        context.contentResolver.openInputStream(picked)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                        target.absolutePath to (display ?: target.name)
+                    }.getOrNull()
+                }
+                if (loaded != null) { player.addSubtitle(loaded.first); externalSubtitleName = loaded.second }
+            }
+        }
+    }
     var landscape by remember { mutableStateOf(false) }
     var loopEnabled by remember { mutableStateOf(false) }
     var abStart by remember { mutableFloatStateOf(-1f) }
@@ -196,6 +226,12 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             player.setProperty("video-pan-x", "0")
             player.setProperty("video-pan-y", "0")
             player.setProperty("sub-scale", prefs.getString("sub-scale", "1.0") ?: "1.0")
+            player.setProperty("sub-delay", prefs.getString("sub-delay", "0") ?: "0")
+            player.setProperty("sub-pos", prefs.getString("sub-pos", "100") ?: "100")
+            player.setProperty("sub-border-size", prefs.getString("sub-border-size", "2.0") ?: "2.0")
+            player.setProperty("sub-color", prefs.getString("sub-color", "#FFFFFF") ?: "#FFFFFF")
+            player.setProperty("sub-border-color", prefs.getString("sub-border-color", "#000000") ?: "#000000")
+            player.setProperty("sub-bold", prefs.getString("sub-bold", "no") ?: "no")
             player.setProperty("speed", prefs.getString("speed", "1.0") ?: "1.0")
             player.setProperty("video-aspect-override", prefs.getString("video-aspect-override", "no") ?: "no")
             val audioMode = prefs.getString("audio-channel", "auto") ?: "auto"
@@ -455,7 +491,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     FloatingPlayerButton("ⓘ", "视频信息") { infoPanelVisible = !infoPanelVisible; controlsVisible = true }
                     FloatingPlayerButton("▧", "投屏") { activeTool = "更多控制" }
                     FloatingPlayerButton("♫", "音轨与声道") { activeTool = "音轨" }
-                    FloatingPlayerButton("▤", "字幕") { activeTool = "字幕" }
+                    FloatingPlayerButton("▤", "字幕") { subtitleSettingsVisible = true; controlsVisible = true }
                     FloatingPlayerButton("HW", "解码") { activeTool = "更多控制" }
                 }
 
