@@ -236,11 +236,19 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
         }
     }
 
-    LaunchedEffect(controlsVisible, playing) {
-        if (controlsVisible && playing) {
+    LaunchedEffect(controlsVisible, playing, infoPanelVisible) {
+        if (controlsVisible && playing && !infoPanelVisible) {
             delay(4500)
             controlsVisible = false
         }
+    }
+
+    LaunchedEffect(uri) {
+        fileSize = runCatching {
+            context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)) else -1L
+            } ?: -1L
+        }.getOrDefault(-1L)
     }
 
     LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0 } }
