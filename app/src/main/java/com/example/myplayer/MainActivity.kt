@@ -2,6 +2,7 @@ package com.example.myplayer
 
 import android.os.Bundle
 import android.Manifest
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
@@ -48,9 +49,11 @@ data class LibraryMedia(val uri: String, val name: String, val folder: String, v
 class MainActivity : ComponentActivity() {
     var playerActive by mutableStateOf(false)
     var pipMode by mutableStateOf(false)
-    private var pipAspectRatio = android.util.Rational(16, 9)
+    var pendingPlayUri by mutableStateOf<String?>(null)
+    var pipAspectRatio by mutableStateOf(android.util.Rational(16, 9))
 
-    fun updatePipAspect(aspect: Double) {
+    fun updatePipAspect(ratio: android.util.Rational) {
+        val aspect = ratio.numerator.toFloat() / ratio.denominator
         if (!aspect.isFinite() || aspect !in 0.42..2.39) return
         val width = 1000
         val height = (width / aspect).toInt().coerceIn(420, 2380)
@@ -68,6 +71,14 @@ class MainActivity : ComponentActivity() {
                 .build()
             enterPictureInPictureMode(params)
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // singleTop 下点桌面图标复用同一实例：不重置到首页；
+        // 只有带新地址时才切过去，否则保持当前播放页
+        intent.dataString?.let { pendingPlayUri = it }
     }
 
     override fun onStop() {
@@ -121,6 +132,18 @@ private fun MyPlayerApp(initialUri: String?) {
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
+    var resumePositionMs by remember { mutableLongStateOf(0L) }
+    fun playUri(uri: String, positionMs: Long = 0L) {
+        resumePositionMs = positionMs
+        currentUri = uri
+    }
+    val activity = context as? MainActivity
+    LaunchedEffect(activity?.pendingPlayUri) {
+        activity?.pendingPlayUri?.let { uri ->
+            activity.pendingPlayUri = null
+            playUri(uri)
+        }
+    }
     var requestedMediaFilter by remember { mutableStateOf("全部") }
     SideEffect { (context as? MainActivity)?.playerActive = currentUri != null }
     var library by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
@@ -152,14 +175,35 @@ private fun MyPlayerApp(initialUri: String?) {
     }
     var showUrlDialog by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
+    var urlError by remember { mutableStateOf<String?>(null) }
     var selectedSetting by remember { mutableStateOf<String?>(null) }
+    var showMpvConfEditor by remember { mutableStateOf(false) }
+    var showLauncherIconDialog by remember { mutableStateOf(false) }
+    var mpvConfDraft by remember { mutableStateOf("") }
+    var mpvConfMessage by remember { mutableStateOf<String?>(null) }
+    val openSetting: (String) -> Unit = { setting ->
+        if (setting == "高级设置") {
+            mpvConfDraft = readMpvConf(context)
+            showMpvConfEditor = true
+        } else if (setting == "启动器图标") {
+            showLauncherIconDialog = true
+        } else {
+            selectedSetting = setting
+        }
+    }
+    val posterCounts = remember(library) {
+        mapOf(
+            "长视频" to library.count { it.mime.startsWith("video/") && it.duration >= 3_600_000L },
+            "短视频" to library.count { it.mime.startsWith("video/") && it.duration in 1 until 3_600_000L }
+        )
+    }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { currentUri = it.toString() }
+        uri?.let { playUri(it.toString()) }
     }
     val openVideoPicker = { filePicker.launch(arrayOf("video/*", "audio/*")) }
 
     if (currentUri != null) {
-        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null }, queue = library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { currentUri = it })
+        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9))
     } else {
         Scaffold(
             containerColor = Bg,
@@ -171,10 +215,7 @@ private fun MyPlayerApp(initialUri: String?) {
                     listOf("首页", "文件", "网络", "设置").forEach { tab ->
                         NavigationBarItem(
                             selected = selectedTab == tab,
-                            onClick = {
-                                selectedTab = tab
-                                if (tab == "网络") showUrlDialog = true
-                            },
+                            onClick = { selectedTab = tab },
                             icon = {
                                 Text(
                                     when (tab) { "首页" -> "⌂"; "文件" -> "▤"; "网络" -> "↗"; else -> "⚙" },
@@ -199,31 +240,37 @@ private fun MyPlayerApp(initialUri: String?) {
                     modifier = Modifier.padding(padding),
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
-                    onPlayDemo = { currentUri = it },
                     onOpenCategory = { requestedMediaFilter = it; selectedTab = "空间" },
-                    onPlayHistory = { currentUri = it }
+                    onPlayHistory = { uri, positionMs -> playUri(uri, positionMs) },
+                    onOpenSetting = openSetting,
+                    posterCounts = posterCounts
                 )
                 "空间" -> FileSection(
                     modifier = Modifier.padding(padding), media = library, status = scanMessage,
                     onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
-                    onPick = openVideoPicker, onPlay = { currentUri = it }, initialFilter = requestedMediaFilter
+                    onPick = openVideoPicker, onPlay = { playUri(it) }, initialFilter = requestedMediaFilter
                 )
                 "文件" -> FileSection(
                     modifier = Modifier.padding(padding), media = library, status = scanMessage,
                     onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
-                    onPick = openVideoPicker, onPlay = { currentUri = it }, initialFilter = requestedMediaFilter
+                    onPick = openVideoPicker, onPlay = { playUri(it) }, initialFilter = requestedMediaFilter
+                )
+                "网络" -> NetworkScreen(
+                    modifier = Modifier.padding(padding),
+                    onPlay = { playUri(it) }
                 )
                 "设置" -> SettingsSection(
                     modifier = Modifier.padding(padding),
-                    onSelect = { selectedSetting = it }
+                    onSelect = openSetting
                 )
                 else -> HomeScreen(
                     modifier = Modifier.padding(padding),
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
-                    onPlayDemo = { currentUri = it },
                     onOpenCategory = { requestedMediaFilter = it; selectedTab = "空间" },
-                    onPlayHistory = { currentUri = it }
+                    onPlayHistory = { uri, positionMs -> playUri(uri, positionMs) },
+                    onOpenSetting = openSetting,
+                    posterCounts = posterCounts
                 )
             }
         }
@@ -276,31 +323,119 @@ private fun MyPlayerApp(initialUri: String?) {
         )
     }
 
+    if (showLauncherIconDialog) {
+        val isLeaf = isLeafLauncherIcon(context)
+        AlertDialog(
+            onDismissRequest = { showLauncherIconDialog = false },
+            title = { Text("启动器图标") },
+            text = {
+                Column {
+                    listOf("矢量图标" to false, "叶子图标" to true).forEach { choice ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                setLauncherIcon(context, choice.second)
+                                showLauncherIconDialog = false
+                            }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = isLeaf == choice.second, onClick = {
+                                setLauncherIcon(context, choice.second)
+                                showLauncherIconDialog = false
+                            })
+                            Spacer(Modifier.width(8.dp))
+                            Text(choice.first, color = Color.White)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("切换后部分桌面需稍等或重启桌面才刷新图标。", color = Muted, fontSize = 12.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLauncherIconDialog = false }) { Text("完成") } },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Muted
+        )
+    }
+
     if (showUrlDialog) {
         AlertDialog(
-            onDismissRequest = { showUrlDialog = false },
+            onDismissRequest = { showUrlDialog = false; urlError = null },
             title = { Text("打开网络媒体") },
             text = {
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("HTTP / HTTPS / FTP 地址") },
-                    placeholder = { Text("https://example.com/video.mp4") },
-                    singleLine = true
-                )
+                Column {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it; urlError = null },
+                        label = { Text("HTTP / HTTPS / FTP 地址") },
+                        placeholder = { Text("https://example.com/video.mp4") },
+                        singleLine = true
+                    )
+                    urlError?.let { error ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(error, color = Color(0xFFFF8888), fontSize = 12.sp)
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val value = url.trim()
                     if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ftp://")) {
-                        currentUri = value
+                        urlError = null
+                        playUri(value)
                         showUrlDialog = false
+                    } else {
+                        urlError = "地址须以 http://、https:// 或 ftp:// 开头"
                     }
                 }) { Text("播放") }
             },
             dismissButton = {
-                TextButton(onClick = { showUrlDialog = false }) { Text("取消") }
+                TextButton(onClick = { showUrlDialog = false; urlError = null }) { Text("取消") }
             },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Muted
+        )
+    }
+
+    if (showMpvConfEditor) {
+        AlertDialog(
+            onDismissRequest = { showMpvConfEditor = false },
+            title = { Text("mpv.conf 高级参数") },
+            text = {
+                Column {
+                    Text("保存在应用内部的 mpv.conf，下次播放时生效。", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = mpvConfDraft,
+                        onValueChange = { mpvConfDraft = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 420.dp),
+                        placeholder = { Text("例如：\nhwdec=auto-safe\nsub-scale=1.0") },
+                        singleLine = false
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching { java.io.File(context.filesDir, "mpv.conf").writeText(mpvConfDraft) }
+                        .onSuccess { mpvConfMessage = "已保存，下次播放时生效" }
+                        .onFailure { mpvConfMessage = "保存失败：${it.localizedMessage ?: it.javaClass.simpleName}" }
+                    showMpvConfEditor = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMpvConfEditor = false }) { Text("取消") }
+            },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Muted
+        )
+    }
+    mpvConfMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { mpvConfMessage = null },
+            title = { Text("高级设置") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { mpvConfMessage = null }) { Text("确定") } },
             containerColor = Panel,
             titleContentColor = Color.White,
             textContentColor = Muted
@@ -308,14 +443,16 @@ private fun MyPlayerApp(initialUri: String?) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeScreen(
     modifier: Modifier = Modifier,
     onOpenUrl: () -> Unit,
     onOpenLocal: () -> Unit,
-    onPlayDemo: (String) -> Unit,
     onOpenCategory: (String) -> Unit = {},
-    onPlayHistory: (String) -> Unit = {}
+    onPlayHistory: (String, Long) -> Unit = { _, _ -> },
+    onOpenSetting: (String) -> Unit = {},
+    posterCounts: Map<String, Int> = emptyMap()
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val recentPrefs = remember { context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE) }
@@ -330,6 +467,7 @@ private fun HomeScreen(
     val spacePrefs = remember { context.getSharedPreferences("media_spaces", android.content.Context.MODE_PRIVATE) }
     var customSpaces by remember { mutableStateOf(spacePrefs.getStringSet("custom", emptySet())?.toList() ?: emptyList()) }
     var addSpace by remember { mutableStateOf(false) }
+    var deleteSpace by remember { mutableStateOf<String?>(null) }
     var spaceName by remember { mutableStateOf("") }
     var history by remember { mutableStateOf(readPlaybackHistory(recentPrefs.getString("items", "[]"))) }
     var showHistory by remember { mutableStateOf(false) }
@@ -358,7 +496,7 @@ private fun HomeScreen(
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF263C48), Color(0xFF18232D), Panel)))
-                .clickable { if (recentUri != null) onPlayDemo(recentUri!!) else onOpenLocal() }.padding(16.dp),
+                .clickable { if (recentUri != null) onPlayHistory(recentUri!!, (recentPosition * 1000).toLong()) else onOpenLocal() }.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PosterArt("RECENT", Modifier.width(104.dp).height(126.dp), 0)
@@ -395,9 +533,8 @@ private fun HomeScreen(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            PosterItem("CINEMATIC", "电影与长片", 0) { onOpenCategory("电影") }
-            PosterItem("SERIES", "剧集与连续播放", 1) { onOpenCategory("电视剧") }
-            PosterItem("DOCUMENTARY", "纪录片", 2) { onOpenCategory("纪录片") }
+            PosterItem("LONG", "长视频", 0, posterCounts["长视频"] ?: 0) { onOpenCategory("长视频") }
+            PosterItem("SHORT", "短视频", 1, posterCounts["短视频"] ?: 0) { onOpenCategory("短视频") }
         }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -406,7 +543,17 @@ private fun HomeScreen(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf("全部媒体", "待整理") + customSpaces).forEach { name ->
-                AssistChip(onClick = { if (name == "全部媒体") onOpenCategory("全部") else onOpenCategory(name) }, label = { Text(name) })
+                Surface(
+                    modifier = Modifier.combinedClickable(
+                        onClick = { if (name == "全部媒体") onOpenCategory("全部") else onOpenCategory(name) },
+                        onLongClick = { if (name != "全部媒体" && name != "待整理") deleteSpace = name }
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Muted.copy(alpha = 0.5f))
+                ) {
+                    Text(name, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                }
             }
         }
 
@@ -417,12 +564,12 @@ private fun HomeScreen(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(horizontal = 16.dp)
         ) {
             listOf(
-                "◈" to "硬件 / 软件解码",
-                "▤" to "字幕与多音轨",
-                "◷" to "播放速度与画面比例",
-                "⌘" to "mpv.conf 高级参数"
+                Triple("◈", "硬件 / 软件解码", "解码方式"),
+                Triple("▤", "字幕设置", "字幕设置"),
+                Triple("◷", "播放速度", "播放速度"),
+                Triple("⌘", "mpv.conf 高级参数", "高级设置")
             ).forEachIndexed { index, item ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable { onOpenSetting(item.third) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.first, color = Accent, fontSize = 17.sp, modifier = Modifier.width(34.dp))
                     Text(item.second, color = Color(0xFFD9E1E8), fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("›", color = Muted, fontSize = 22.sp)
@@ -436,10 +583,25 @@ private fun HomeScreen(
             text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 if (history.isEmpty()) Text("还没有播放记录", color = Muted)
                 history.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clickable { showHistory = false; onPlayHistory(item.first) }) { Text(item.second, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.third * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
-                    Text("×", color = Color(0xFFFF8888), fontSize = 22.sp, modifier = Modifier.clickable { history = history.filterNot { it.first == item.first }; recentPrefs.edit().putString("items", writePlaybackHistory(history)).apply() }.padding(10.dp))
+                    Column(Modifier.weight(1f).clickable { showHistory = false; onPlayHistory(item.first, (item.third * 1000).toLong()) }) { Text(item.second, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.third * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
+                    Text("×", color = Color(0xFFFF8888), fontSize = 22.sp, modifier = Modifier.clickable { history = history.filterNot { it.first == item.first }; recentPrefs.edit().putString("items", writePlaybackHistory(history)).apply(); if (recentUri == item.first) { recentPrefs.edit().remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f } }.padding(10.dp))
                 }; HorizontalDivider(color = Color.White.copy(alpha = .07f)) }
-            } }, confirmButton = { TextButton(onClick = { history = emptyList(); recentPrefs.edit().putString("items", "[]").apply() }) { Text("清空记录") } }, dismissButton = { TextButton(onClick = { showHistory = false }) { Text("关闭") } }, containerColor = Panel)
+            } }, confirmButton = { TextButton(onClick = { history = emptyList(); recentPrefs.edit().putString("items", "[]").remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f }) { Text("清空记录") } }, dismissButton = { TextButton(onClick = { showHistory = false }) { Text("关闭") } }, containerColor = Panel)
+    }
+    deleteSpace?.let { name ->
+        AlertDialog(
+            onDismissRequest = { deleteSpace = null },
+            title = { Text("删除分类") },
+            text = { Text("删除「${name}」分类？已加入该分类的媒体将恢复为待整理。") },
+            confirmButton = { TextButton(onClick = {
+                customSpaces = customSpaces - name
+                spacePrefs.edit().putStringSet("custom", customSpaces.toSet()).apply()
+                removeMediaCategory(context, name)
+                deleteSpace = null
+            }) { Text("删除", color = Color(0xFFFF7777)) } },
+            dismissButton = { TextButton(onClick = { deleteSpace = null }) { Text("取消") } },
+            containerColor = Panel
+        )
     }
     if (addSpace) {
         AlertDialog(
@@ -468,12 +630,12 @@ private fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float
 private fun writePlaybackHistory(items: List<Triple<String, String, Float>>): String = org.json.JSONArray().apply { items.forEach { put(org.json.JSONObject().put("uri", it.first).put("name", it.second).put("position", it.third.toDouble())) } }.toString()
 
 @Composable
-private fun PosterItem(label: String, title: String, variant: Int, onClick: () -> Unit) {
+private fun PosterItem(label: String, title: String, variant: Int, count: Int, onClick: () -> Unit) {
     Column(Modifier.width(142.dp).clickable { onClick() }) {
         PosterArt(label, Modifier.fillMaxWidth().height(178.dp), variant)
         Spacer(Modifier.height(8.dp))
         Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Text("等待添加内容", color = Muted, fontSize = 11.sp)
+        Text("共 ${count} 部影片", color = Muted, fontSize = 11.sp)
     }
 }
 
@@ -526,32 +688,74 @@ private fun FileSection(
     var folderAction by remember { mutableStateOf<String?>(null) }
     var fileAction by remember { mutableStateOf<LibraryMedia?>(null) }
     var deleteMessage by remember { mutableStateOf<String?>(null) }
+    var pendingAuthDeletes by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var pendingAuthSender by remember { mutableStateOf<android.content.IntentSender?>(null) }
     val deleteLauncher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
-            deleteMessage = "删除已完成"
-            onScan()
+            // 授权通过：该文件已由系统删掉，继续处理排队的其余文件
+            var queue = pendingAuthDeletes
+            var blockedSender: android.content.IntentSender? = null
+            while (queue.isNotEmpty()) {
+                val next = queue.first()
+                queue = queue.drop(1)
+                try {
+                    context.contentResolver.delete(next, null, null)
+                } catch (security: android.app.RecoverableSecurityException) {
+                    blockedSender = security.userAction.actionIntent.intentSender
+                    break
+                } catch (e: Exception) {
+                    // 单个文件失败不中断其余文件
+                }
+            }
+            pendingAuthDeletes = queue
+            if (blockedSender != null) {
+                pendingAuthSender = blockedSender
+            } else {
+                deleteMessage = "删除已完成"
+                onScan()
+            }
         } else {
-            deleteMessage = "系统未授权删除"
+            deleteMessage = "系统未授权删除" + if (pendingAuthDeletes.isNotEmpty()) "，还有 ${pendingAuthDeletes.size} 个文件未处理" else ""
+            pendingAuthDeletes = emptyList()
+            onScan()
+        }
+    }
+    LaunchedEffect(pendingAuthSender) {
+        pendingAuthSender?.let { sender ->
+            pendingAuthSender = null
+            deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
         }
     }
     fun requestDelete(uris: List<String>) {
         val parsed = uris.map { android.net.Uri.parse(it) }
-        if (parsed.isEmpty()) return
+        if (parsed.isEmpty()) {
+            deleteMessage = "没有可删除的文件"
+            return
+        }
         try {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 val request = MediaStore.createDeleteRequest(context.contentResolver, parsed)
                 deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
             } else if (android.os.Build.VERSION.SDK_INT == 29) {
+                var deleted = 0
+                val needsAuth = mutableListOf<android.net.Uri>()
+                var firstBlockedSender: android.content.IntentSender? = null
                 for (uri in parsed) {
                     try {
-                        context.contentResolver.delete(uri, null, null)
+                        deleted += context.contentResolver.delete(uri, null, null)
                     } catch (security: android.app.RecoverableSecurityException) {
-                        deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(security.userAction.actionIntent.intentSender).build())
-                        return
+                        if (firstBlockedSender == null) firstBlockedSender = security.userAction.actionIntent.intentSender
+                        needsAuth += uri
                     }
                 }
-                deleteMessage = "删除已完成"
-                onScan()
+                if (needsAuth.isEmpty()) {
+                    deleteMessage = if (deleted > 0) "删除已完成" else "没有删除任何文件"
+                    onScan()
+                } else {
+                    // 逐个授权：先为第一个弹系统授权，其余排队，授权回调里继续处理
+                    pendingAuthDeletes = needsAuth.drop(1)
+                    deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(firstBlockedSender!!).build())
+                }
             } else {
                 var deleted = 0
                 parsed.forEach { deleted += context.contentResolver.delete(it, null, null) }
@@ -562,7 +766,7 @@ private fun FileSection(
             deleteMessage = "无法删除：${e.localizedMessage ?: e.javaClass.simpleName}"
         }
     }
-    var expandedFolders by remember(media) { mutableStateOf(setOf("媒体")) }
+    var expandedFolders by remember(media) { mutableStateOf(media.map { it.folder }.toSet()) }
     val grouped = remember(media, filter, excludedFolders, searchText, assignmentVersion) {
         media.asSequence()
             .filter { item -> item.folder !in excludedFolders }
@@ -571,13 +775,12 @@ private fun FileSection(
                 if (filter in customCategories) filter in (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()) else if (filter == "待整理") (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()).isEmpty() else when (filter) {
                     "视频" -> item.mime.startsWith("video/")
                     "音频" -> item.mime.startsWith("audio/")
-                    "电影" -> item.mime.startsWith("video/") && item.duration >= 3_600_000L
-                    "电视剧" -> item.mime.startsWith("video/") && item.duration in 1 until 3_600_000L
-                    "纪录片" -> item.mime.startsWith("video/")
+                    "长视频" -> item.mime.startsWith("video/") && item.duration >= 3_600_000L
+                    "短视频" -> item.mime.startsWith("video/") && item.duration in 1 until 3_600_000L
                     else -> true
                 }
             }
-            .groupBy { "媒体" }
+            .groupBy { it.folder }
             .toSortedMap()
     }
     val visibleCount = remember(grouped) { grouped.values.sumOf { it.size } }
@@ -595,7 +798,7 @@ private fun FileSection(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            (listOf("全部", "视频", "音频", "电影", "电视剧", "纪录片") + customCategories).forEach { value ->
+            (listOf("全部", "视频", "音频", "长视频", "短视频", "待整理") + customCategories).forEach { value ->
                 FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(value) })
             }
         }
@@ -694,6 +897,48 @@ private fun updateMediaCategory(context: android.content.Context, uri: String, c
     prefs.edit().putStringSet(uri, categories).apply()
 }
 
+private fun removeMediaCategory(context: android.content.Context, category: String) {
+    val prefs = context.getSharedPreferences("media_space_assignments", android.content.Context.MODE_PRIVATE)
+    val editor = prefs.edit()
+    prefs.all.forEach { (key, value) ->
+        val assigned = (value as? Set<*>)?.filterIsInstance<String>()?.toMutableSet() ?: return@forEach
+        if (assigned.remove(category)) editor.putStringSet(key, assigned)
+    }
+    editor.apply()
+}
+
+private fun setLauncherIcon(context: android.content.Context, useLeaf: Boolean) {
+    val pm = context.packageManager
+    val vector = ComponentName(context, "com.example.myplayer.LauncherVector")
+    val leaf = ComponentName(context, "com.example.myplayer.LauncherLeaf")
+    pm.setComponentEnabledSetting(
+        vector,
+        if (useLeaf) PackageManager.COMPONENT_ENABLED_STATE_DISABLED else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+        PackageManager.DONT_KILL_APP
+    )
+    pm.setComponentEnabledSetting(
+        leaf,
+        if (useLeaf) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+        PackageManager.DONT_KILL_APP
+    )
+}
+
+private fun isLeafLauncherIcon(context: android.content.Context): Boolean {
+    val leaf = ComponentName(context, "com.example.myplayer.LauncherLeaf")
+    return context.packageManager.getComponentEnabledSetting(leaf) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+}
+
+private fun readMpvConf(context: android.content.Context): String =
+    runCatching { java.io.File(context.filesDir, "mpv.conf").readText() }.getOrDefault("")
+
+private fun readStringList(raw: String?): List<String> = runCatching {
+    val array = org.json.JSONArray(raw ?: "[]")
+    (0 until array.length()).mapNotNull { array.optString(it).takeIf { it.isNotBlank() } }
+}.getOrDefault(emptyList())
+
+private fun writeStringList(items: List<String>): String =
+    org.json.JSONArray().apply { items.forEach { put(it) } }.toString()
+
 private fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
     val result = mutableListOf<LibraryMedia>()
     val collection = MediaStore.Files.getContentUri("external")
@@ -730,9 +975,72 @@ private fun scanMediaLibrary(context: android.content.Context): List<LibraryMedi
     return result
 }
 
+@Composable
+private fun NetworkScreen(modifier: Modifier = Modifier, onPlay: (String) -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("network_history", android.content.Context.MODE_PRIVATE) }
+    var address by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var history by remember { mutableStateOf(readStringList(prefs.getString("items", "[]"))) }
+    fun isPlayable(value: String) = value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ftp://")
+    fun open(value: String) {
+        val trimmed = value.trim()
+        if (!isPlayable(trimmed)) {
+            error = "地址须以 http://、https:// 或 ftp:// 开头"
+            return
+        }
+        error = null
+        history = (listOf(trimmed) + history.filterNot { it == trimmed }).take(10)
+        prefs.edit().putString("items", writeStringList(history)).apply()
+        onPlay(trimmed)
+    }
+    Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
+        Text("网络播放", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text("输入媒体地址直接播放，支持 HTTP / HTTPS / FTP", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(22.dp))
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it; error = null },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("HTTP / HTTPS / FTP 地址") },
+            placeholder = { Text("https://example.com/video.mp4") },
+            singleLine = true
+        )
+        error?.let { message ->
+            Spacer(Modifier.height(8.dp))
+            Text(message, color = Color(0xFFFF8888), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = { open(address) }, modifier = Modifier.fillMaxWidth()) { Text("打开并播放") }
+        Spacer(Modifier.height(26.dp))
+        Text("最近使用", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        if (history.isEmpty()) {
+            Text("还没有打开过的网络地址", color = Muted, fontSize = 12.sp)
+        } else {
+            history.forEach { item ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel)
+                        .clickable { open(item) }.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(item, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("×", color = Muted, fontSize = 20.sp, modifier = Modifier.clickable { history = history.filterNot { it == item }; prefs.edit().putString("items", writeStringList(history)).apply() }.padding(6.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
 private fun formatMediaDuration(ms: Long): String {
-    val seconds = ms / 1000
-    return "%02d:%02d".format(seconds / 60, seconds % 60)
+    val totalSeconds = ms / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) "%02d:%02d:%02d".format(hours, minutes, seconds)
+    else "%02d:%02d".format(minutes, seconds)
 }
 
 @Composable
@@ -742,7 +1050,7 @@ private fun SettingsSection(modifier: Modifier = Modifier, onSelect: (String) ->
         Spacer(Modifier.height(8.dp))
         Text("播放器偏好与高级选项", color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(22.dp))
-        listOf("解码方式" to "硬件解码 / 软件解码", "字幕设置" to "字幕轨道与显示样式", "音频设置" to "音轨与音频输出", "播放速度" to "默认倍速", "高级设置" to "mpv.conf 参数").forEach { item ->
+        listOf("解码方式" to "硬件解码 / 软件解码", "字幕设置" to "字幕轨道与显示样式", "音频设置" to "音轨与音频输出", "播放速度" to "默认倍速", "启动器图标" to "矢量图标 / 叶子图标", "高级设置" to "mpv.conf 参数").forEach { item ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
                     .clickable { onSelect(item.first) }.padding(17.dp),
