@@ -4,6 +4,26 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Release signing: CI decodes the RELEASE_KEYSTORE_BASE64 secret into
+// app/release.keystore (or the path in RELEASE_KEYSTORE_FILE) and passes
+// RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
+// to Gradle. Local builds without those env vars fall back to debug
+// signing instead of failing.
+val releaseKeystoreFile: java.io.File =
+    System.getenv("RELEASE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { file(it) }
+        ?: file("release.keystore")
+val releaseStorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = releaseKeystoreFile.exists()
+    && !releaseStorePassword.isNullOrBlank()
+    && !releaseKeyAlias.isNullOrBlank()
+    && !releaseKeyPassword.isNullOrBlank()
+
+if (!hasReleaseSigning) {
+    logger.lifecycle("No release signing key configured; release builds will fall back to debug signing.")
+}
+
 android {
     namespace = "com.example.myplayer"
     compileSdk = 35
@@ -12,8 +32,8 @@ android {
         applicationId = "com.example.myplayer"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         // Must match mpv-android's NDK r30 used to build libmpv.so.
         ndkVersion = "30.0.16248370"
 
@@ -28,10 +48,28 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Signed with the release key when configured, otherwise with
+            // the debug key so local/secret-less builds still succeed.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
