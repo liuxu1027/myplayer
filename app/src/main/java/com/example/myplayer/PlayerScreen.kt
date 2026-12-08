@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.awaitEachGesture
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.awaitPointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,7 +41,7 @@ private val PlayerMuted = Color(0xFF9AA8B5)
 @Composable
 fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(uri), onSelectMedia: (String) -> Unit = {}) {
     val context = LocalContext.current
-    val player = remember { MpvPlayer() }
+    val player = remember(uri) { MpvPlayer() }
     val activity = context as? android.app.Activity
     val pipMode = (activity as? MainActivity)?.pipMode ?: false
     val displayName = remember(uri) { var n = uri.substringAfterLast('/').substringBefore('?'); runCatching { context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n } }; n.ifBlank { "媒体播放" } }
@@ -77,6 +81,11 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             val configuredHwdec = prefs.getString("hwdec", "auto-safe") ?: "auto-safe"
             val effectiveHwdec = if (container == "mkv" || container == "webm") "no" else configuredHwdec
             player.setProperty("hwdec", effectiveHwdec)
+            player.setProperty("keepaspect", "yes")
+            player.setProperty("panscan", "0")
+            player.setProperty("video-zoom", "0")
+            player.setProperty("video-pan-x", "0")
+            player.setProperty("video-pan-y", "0")
             player.setProperty("sub-scale", prefs.getString("sub-scale", "1.0") ?: "1.0")
             player.setProperty("speed", prefs.getString("speed", "1.0") ?: "1.0")
             player.setProperty("video-aspect-override", prefs.getString("video-aspect-override", "no") ?: "no")
@@ -125,45 +134,87 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0 } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
+        key(uri) { AndroidView(
             modifier = Modifier.fillMaxSize()
-                .pointerInput(duration, position) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = { if (dragOffset != 0f) { player.seekTo((position + dragOffset).coerceIn(0f, duration).toDouble()); dragOffset = 0f } },
-                        onHorizontalDrag = { _, amount -> dragOffset += amount / size.width * 60f }
-                    )
+                .pointerInput(uri, duration, position, leftHanded) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var last = down.position
+                        var total = Offset.Zero
+                        var mode = 0
+                        var multi = false
+                        var previousDistance = 0f
+                        var previousCentroid = Offset.Zero
+                        var localZoom = videoZoom
+                        var localPanX = videoPanX
+                        var localPanY = videoPanY
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                multi = true
+                                mode = 3
+                                val a = pressed[0].position
+                                val b = pressed[1].position
+                                val centroid = (a + b) / 2f
+                                val distance = (a - b).getDistance().coerceAtLeast(1f)
+                                if (previousDistance > 0f) {
+                                    val factor = distance / previousDistance
+                                    localZoom = (localZoom + kotlin.math.ln(factor.toDouble()).div(kotlin.math.ln(2.0)).toFloat()).coerceIn(-1f, 2f)
+                                    localPanX = (localPanX + (centroid.x - previousCentroid.x) / size.width * 2f).coerceIn(-1f, 1f)
+                                    localPanY = (localPanY + (centroid.y - previousCentroid.y) / size.height * 2f).coerceIn(-1f, 1f)
+                                    player.setProperty("video-zoom", localZoom.toString())
+                                    player.setProperty("video-pan-x", localPanX.toString())
+                                    player.setProperty("video-pan-y", localPanY.toString())
+                                }
+                                previousDistance = distance
+                                previousCentroid = centroid
+                                pressed.forEach { it.consume() }
+                            } else if (pressed.size == 1 && !multi) {
+                                val change = pressed[0]
+                                val delta = change.position - last
+                                total += delta
+                                if (mode == 0 && total.getDistance() > viewConfiguration.touchSlop) {
+                                    mode = if (kotlin.math.abs(total.x) >= kotlin.math.abs(total.y)) 1 else 2
+                                }
+                                if (mode == 1) {
+                                    dragOffset += delta.x / size.width * 60f
+                                    change.consume()
+                                } else if (mode == 2) {
+                                    val leftSide = down.position.x < size.width / 2f
+                                    if (leftSide xor leftHanded) {
+                                        brightness = (brightness - delta.y / size.height).coerceIn(0.02f, 1f)
+                                        activity?.window?.let { window ->
+                                            val attrs = window.attributes
+                                            attrs.screenBrightness = brightness
+                                            window.attributes = attrs
+                                        }
+                                    } else {
+                                        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                        val next = (current - delta.y / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                    }
+                                    change.consume()
+                                }
+                                last = change.position
+                            }
+                        } while (event.changes.any { it.pressed })
+                        if (!multi && mode == 1 && dragOffset != 0f) {
+                            player.seekTo((position + dragOffset).coerceIn(0f, duration).toDouble())
+                            dragOffset = 0f
+                        }
+                        if (multi) {
+                            videoZoom = localZoom
+                            videoPanX = localPanX
+                            videoPanY = localPanY
+                        }
+                    }
                 }
                 .pointerInput(Unit) { detectTapGestures(onTap = { controlsVisible = !controlsVisible }, onDoubleTap = {
                     playing = !playing
                     player.setPaused(!playing)
-                }) }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures { change, amount ->
-                        val leftSide = change.position.x < size.width / 2f
-                        if (leftSide xor leftHanded) {
-                            brightness = (brightness - amount / size.height).coerceIn(0.02f, 1f)
-                            activity?.window?.attributes = activity.window.attributes.apply { screenBrightness = brightness }
-                        } else {
-                            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                            val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                            val next = (current - amount / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                        }
-                        change.consume()
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        if (zoom != 1f || pan != androidx.compose.ui.geometry.Offset.Zero) {
-                            videoZoom = (videoZoom + kotlin.math.ln(zoom.toDouble()).div(kotlin.math.ln(2.0)).toFloat()).coerceIn(-1f, 2f)
-                            videoPanX = (videoPanX + pan.x / size.width * 2f).coerceIn(-1f, 1f)
-                            videoPanY = (videoPanY + pan.y / size.height * 2f).coerceIn(-1f, 1f)
-                            player.setProperty("video-zoom", videoZoom.toString())
-                            player.setProperty("video-pan-x", videoPanX.toString())
-                            player.setProperty("video-pan-y", videoPanY.toString())
-                        }
-                    }
-                },
+                }) },
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -177,7 +228,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     })
                 }
             }
-        )
+        ) }
 
         if (controlsVisible && !pipMode) {
             Column(Modifier.fillMaxSize()) {
