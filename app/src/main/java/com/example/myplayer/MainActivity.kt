@@ -646,8 +646,47 @@ private fun FileSection(
     }
     deleteMessage?.let { message -> AlertDialog(onDismissRequest = { deleteMessage = null }, title = { Text("文件操作") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { deleteMessage = null }) { Text("确定") } }, containerColor = Panel) }
     folderAction?.let { folder -> AlertDialog(onDismissRequest = { folderAction = null }, title = { Text("文件夹操作") }, text = { Text(folder) }, confirmButton = { TextButton(onClick = { val uris = media.filter { it.folder == folder }.map { it.uri }; folderAction = null; requestDelete(uris) }) { Text("删除文件夹内容", color = Color(0xFFFF7777)) } }, dismissButton = { Row { TextButton(onClick = { val updated = excludedFolders + folder; excludedFolders = updated; excludedPrefs.edit().putStringSet("excluded_folders", updated).apply(); folderAction = null }) { Text("排除此文件夹") }; TextButton(onClick = { folderAction = null }) { Text("取消") } } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
-    fileAction?.let { item -> AlertDialog(onDismissRequest = { fileAction = null }, title = { Text("媒体操作") }, text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { Text(item.name, color = Muted, fontSize = 12.sp); Text("加入自定义分类", color = Accent, modifier = Modifier.padding(vertical = 8.dp)); customCategories.forEach { category -> val selected = category in (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()); Row(Modifier.fillMaxWidth().clickable { val updated = (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()).toMutableSet().apply { if (selected) remove(category) else add(category) }; assignmentPrefs.edit().putStringSet(item.uri, updated).apply(); assignmentVersion++ }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = selected, onCheckedChange = { checked -> val updated = (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()).toMutableSet().apply { if (checked) add(category) else remove(category) }; assignmentPrefs.edit().putStringSet(item.uri, updated).apply(); assignmentVersion++ }); Text(category, color = Color.White) } } } }, confirmButton = { TextButton(onClick = { fileAction = null }) { Text("完成") } }, dismissButton = { TextButton(onClick = { fileAction = null; requestDelete(listOf(item.uri)) }) { Text("删除文件", color = Color(0xFFFF7777)) } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
+    fileAction?.let { item ->
+        AlertDialog(
+            onDismissRequest = { fileAction = null },
+            title = { Text("媒体操作") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(item.name, color = Muted, fontSize = 12.sp)
+                    Text("加入自定义分类", color = Accent, modifier = Modifier.padding(vertical = 8.dp))
+                    customCategories.forEach { category ->
+                        val selected = category in (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet())
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = selected,
+                                onCheckedChange = { checked ->
+                                    updateMediaCategory(context, item.uri, category, checked)
+                                    assignmentVersion++
+                                }
+                            )
+                            Text(category, color = Color.White, modifier = Modifier.clickable {
+                                updateMediaCategory(context, item.uri, category, !selected)
+                                assignmentVersion++
+                            })
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { fileAction = null }) { Text("完成") } },
+            dismissButton = { TextButton(onClick = { fileAction = null; requestDelete(listOf(item.uri)) }) { Text("删除文件", color = Color(0xFFFF7777)) } },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Muted
+        )
+    }
 
+}
+
+private fun updateMediaCategory(context: android.content.Context, uri: String, category: String, enabled: Boolean) {
+    val prefs = context.getSharedPreferences("media_space_assignments", android.content.Context.MODE_PRIVATE)
+    val categories = (prefs.getStringSet(uri, emptySet()) ?: emptySet()).toMutableSet()
+    if (enabled) categories.add(category) else categories.remove(category)
+    prefs.edit().putStringSet(uri, categories).apply()
 }
 
 private fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
