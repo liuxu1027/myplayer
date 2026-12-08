@@ -1,7 +1,10 @@
 package com.example.myplayer.player
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
+import org.json.JSONArray
 
 data class MediaTrack(val id: String, val type: String, val title: String, val language: String, val selected: Boolean)
 
@@ -19,10 +22,17 @@ class MpvPlayer {
     private var initialized = false
     private var pendingSurface: Surface? = null
 
+    /**
+     * O-18: set by the UI layer; invoked on the main thread when the native
+     * mpv event loop observes end-of-file (MPV_END_FILE_REASON_EOF).
+     */
+    var onEofReached: (() -> Unit)? = null
+
     private external fun nativeCreate(context: Context): Boolean
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeLoad(uri: String)
-    private external fun nativeAddSubtitle(path: String)
+    private external fun nativeAddSubtitle(path: String): Boolean
+    private external fun nativeLoadConfigFile(path: String): Boolean
     private external fun nativeSetProperty(name: String, value: String)
     private external fun nativeGetTracks(): Array<String>
     private external fun nativeCommand(command: String)
@@ -32,6 +42,17 @@ class MpvPlayer {
     private external fun nativeGetString(property: String): String?
     private external fun nativeGetPaused(): Boolean
     private external fun nativeDestroy()
+
+    /**
+     * Called from the native mpv event thread via JNI
+     * (MpvJni.cpp notifyEofReached, signature "()V"). The native thread must
+     * never touch UI state directly, so hop to the main thread here before
+     * invoking [onEofReached].
+     */
+    @Suppress("unused")
+    fun onNativeEofReached() {
+        Handler(Looper.getMainLooper()).post { onEofReached?.invoke() }
+    }
 
     fun initialize(context: Context): Boolean {
         if (initialized) return true
@@ -45,7 +66,19 @@ class MpvPlayer {
         if (initialized) nativeSetSurface(surface)
     }
 
-    fun addSubtitle(path: String) { if (initialized) nativeAddSubtitle(path) }
+    /**
+     * P0-2: returns true only when mpv's sub-add command succeeds
+     * (mpv_command returns 0); false when not initialized or the file
+     * cannot be added, so the UI can show "已加载" or a failure hint.
+     */
+    fun addSubtitle(path: String): Boolean = if (initialized) nativeAddSubtitle(path) else false
+
+    /**
+     * Loads an mpv.conf at [path] via mpv_load_config_file. Returns true on
+     * success. Call after [initialize]; the UI layer owns the file
+     * (e.g. File(context.filesDir, "mpv.conf")).
+     */
+    fun loadConfigFile(path: String): Boolean = if (initialized) nativeLoadConfigFile(path) else false
 
     fun play(uri: String) {
         check(initialized) { "libmpv is not initialized" }
@@ -56,11 +89,18 @@ class MpvPlayer {
     fun command(command: String) { if (initialized) nativeCommand(command) }
     fun tracks(): List<MediaTrack> {
         if (!initialized) return emptyList()
+        // O-25: each row is a JSON array of 5 strings from nativeGetTracks,
+        // so a '|' inside a track title can no longer shift the fields.
         return nativeGetTracks().toList().mapNotNull { row ->
-            val parts = row.split('|', limit = 5)
-            if (parts.size < 5) null else MediaTrack(
-                id = parts[0], type = parts[1], title = parts[2], language = parts[3], selected = parts[4] == "1"
-            )
+            try {
+                val arr = JSONArray(row)
+                if (arr.length() < 5) null else MediaTrack(
+                    id = arr.getString(0), type = arr.getString(1), title = arr.getString(2),
+                    language = arr.getString(3), selected = arr.getString(4) == "1"
+                )
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
