@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -330,11 +332,11 @@ private fun HomeScreen(
                 Text("MyPlayer", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
                 Text("让每一部影片，都有自己的空间", color = Muted, fontSize = 12.sp)
             }
-            Box(
-                Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
-                    .background(Brush.linearGradient(listOf(Accent, Color(0xFF397E82)))),
-                contentAlignment = Alignment.Center
-            ) { Text("M", color = Bg, fontSize = 23.sp, fontWeight = FontWeight.Black) }
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher),
+                contentDescription = "MyPlayer",
+                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
+            )
         }
 
         Spacer(Modifier.height(26.dp))
@@ -582,7 +584,7 @@ private fun FileSection(
                             Modifier.fillMaxWidth().combinedClickable(onClick = { expandedFolders = if (folder in expandedFolders) expandedFolders - folder else expandedFolders + folder }, onLongClick = { folderAction = folder }).padding(top = 14.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(if (folder in expandedFolders) "▾" else "▸", color = Accent)
+                            Text(if (folder in expandedFolders) "📂" else "📁", color = Accent, fontSize = 25.sp, modifier = Modifier.width(36.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(folder, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${folderItems.size} 项", color = Muted, fontSize = 11.sp)
