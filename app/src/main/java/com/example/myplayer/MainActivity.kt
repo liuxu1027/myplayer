@@ -88,6 +88,7 @@ private fun MyPlayerApp(initialUri: String?) {
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
+    var requestedMediaFilter by remember { mutableStateOf("全部") }
     SideEffect { (context as? MainActivity)?.playerActive = currentUri != null }
     var library by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var scanMessage by remember { mutableStateOf("媒体库尚未扫描") }
@@ -165,12 +166,13 @@ private fun MyPlayerApp(initialUri: String?) {
                     modifier = Modifier.padding(padding),
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
-                    onPlayDemo = { currentUri = it }
+                    onPlayDemo = { currentUri = it },
+                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" }
                 )
                 "文件" -> FileSection(
                     modifier = Modifier.padding(padding), media = library, status = scanMessage,
                     onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
-                    onPick = openVideoPicker, onPlay = { currentUri = it }
+                    onPick = openVideoPicker, onPlay = { currentUri = it }, initialFilter = requestedMediaFilter
                 )
                 "设置" -> SettingsSection(
                     modifier = Modifier.padding(padding),
@@ -270,7 +272,8 @@ private fun HomeScreen(
     modifier: Modifier = Modifier,
     onOpenUrl: () -> Unit,
     onOpenLocal: () -> Unit,
-    onPlayDemo: (String) -> Unit
+    onPlayDemo: (String) -> Unit,
+    onOpenCategory: (String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val recentPrefs = remember { context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE) }
@@ -345,9 +348,9 @@ private fun HomeScreen(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            PosterItem("CINEMATIC", "电影与长片", 0) { onOpenLocal() }
-            PosterItem("SERIES", "剧集与连续播放", 1) { onOpenLocal() }
-            PosterItem("DOCUMENTARY", "纪录片", 2) { onOpenLocal() }
+            PosterItem("CINEMATIC", "电影与长片", 0) { onOpenCategory("电影") }
+            PosterItem("SERIES", "剧集与连续播放", 1) { onOpenCategory("电视剧") }
+            PosterItem("DOCUMENTARY", "纪录片", 2) { onOpenCategory("纪录片") }
         }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -444,9 +447,9 @@ private fun SourceCard(title: String, subtitle: String, icon: String, modifier: 
 @Composable
 private fun FileSection(
     modifier: Modifier = Modifier, media: List<LibraryMedia>, status: String,
-    onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit
+    onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit, initialFilter: String = "全部"
 ) {
-    var filter by remember { mutableStateOf("全部") }
+    var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
     var expandedFolders by remember(media) { mutableStateOf<Set<String>>(emptySet()) }
     val grouped = remember(media, filter) {
         media.asSequence()
@@ -456,6 +459,7 @@ private fun FileSection(
                     "音频" -> item.mime.startsWith("audio/")
                     "电影" -> item.mime.startsWith("video/") && item.duration >= 3_600_000L
                     "电视剧" -> item.mime.startsWith("video/") && item.duration in 1 until 3_600_000L
+                    "纪录片" -> item.mime.startsWith("video/")
                     else -> true
                 }
             }
@@ -476,7 +480,7 @@ private fun FileSection(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("全部", "视频", "音频", "电影", "电视剧").forEach { value ->
+            listOf("全部", "视频", "音频", "电影", "电视剧", "纪录片").forEach { value ->
                 FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(value) })
             }
         }
