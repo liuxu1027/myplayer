@@ -126,7 +126,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             if (android.os.Build.VERSION.SDK_INT >= 26 && aspect.isFinite() && aspect >= 0.5 && aspect <= 2.5) {
                 val pipWidth = 1000
                 val pipHeight = (pipWidth / aspect).toInt().coerceIn(400, 2000)
-                runCatching { activity?.setPictureInPictureParams(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(pipWidth, pipHeight)).build()) }
+                runCatching { (activity as? MainActivity)?.updatePipAspect(aspect) }
             }
             if (d > 0.0) duration = d.toFloat()
             if (p >= 0.0) {
