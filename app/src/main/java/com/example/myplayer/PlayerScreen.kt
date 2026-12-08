@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -64,6 +65,12 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
     var gestureHint by remember { mutableStateOf("") }
+    LaunchedEffect(gestureHint, seekPreview) {
+        if (gestureHint.isNotBlank() && seekPreview < 0f) {
+            delay(850)
+            gestureHint = ""
+        }
+    }
     var videoZoom by remember { mutableFloatStateOf(0f) }
     var videoPanX by remember { mutableFloatStateOf(0f) }
     var videoPanY by remember { mutableFloatStateOf(0f) }
@@ -213,9 +220,6 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                             player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
                             dragOffset = 0f
                             seekPreview = -1f
-                            gestureHint = ""
-                        } else if (mode == 2) {
-                            delay(850)
                             gestureHint = ""
                         }
                         if (multi) {
