@@ -622,6 +622,20 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
 }
 
 @Composable
+private fun PlayerInfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = PlayerMuted, fontSize = 12.sp, modifier = Modifier.weight(0.38f))
+        Text(value, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(0.62f))
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 0L) return "未知"
+    val mb = bytes / 1024.0 / 1024.0
+    return if (mb >= 1024.0) String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0) else String.format(java.util.Locale.US, "%.1f MB", mb)
+}
+
+@Composable
 private fun FloatingPlayerButton(icon: String, description: String, onClick: () -> Unit) {
     Box(
         Modifier.size(48.dp).clip(CircleShape)
