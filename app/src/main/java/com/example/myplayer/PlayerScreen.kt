@@ -244,6 +244,14 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                 context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
                     .putString("uri", uri).putString("name", displayName).putFloat("position", p.toFloat())
                     .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
+                val historyPrefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+                val oldHistory = runCatching { org.json.JSONArray(historyPrefs.getString("items", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
+                val newHistory = org.json.JSONArray().put(org.json.JSONObject().put("uri", uri).put("name", displayName).put("position", p).put("updated", System.currentTimeMillis()))
+                for (i in 0 until oldHistory.length()) {
+                    val entry = oldHistory.optJSONObject(i) ?: continue
+                    if (entry.optString("uri") != uri && newHistory.length() < 30) newHistory.put(entry)
+                }
+                historyPrefs.edit().putString("items", newHistory.toString()).apply()
             }
             tracks = player.tracks()
             if (abStart >= 0f && abEnd > abStart && position >= abEnd) player.seekTo(abStart.toDouble())
