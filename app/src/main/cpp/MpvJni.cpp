@@ -45,6 +45,8 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject, jo
     mpv_set_option_string(g_mpv, "terminal", "no");
     mpv_set_option_string(g_mpv, "msg-level", "all=warn");
     mpv_set_option_string(g_mpv, "vo", "gpu");
+    mpv_set_option_string(g_mpv, "keepaspect", "yes");
+    mpv_set_option_string(g_mpv, "panscan", "0");
     mpv_set_option_string(g_mpv, "force-window", "no");
     mpv_set_option_string(g_mpv, "hwdec", "auto-safe");
     mpv_set_option_string(g_mpv, "keep-open", "yes");
