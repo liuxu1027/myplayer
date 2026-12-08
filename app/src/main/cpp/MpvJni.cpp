@@ -6,18 +6,147 @@ extern "C" {
 }
 #include <android/log.h>
 #include <mutex>
+#include <thread>
+#include <atomic>
 #include <clocale>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
+#include <sys/stat.h>
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MyPlayerMPV", __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "MyPlayerMPV", __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MyPlayerMPV", __VA_ARGS__)
 
 static JavaVM *g_vm = nullptr;
 static mpv_handle *g_mpv = nullptr;
 static jobject g_context = nullptr;
 static jobject g_surface = nullptr;
+// Global ref to the owning MpvPlayer instance, used only to deliver the
+// EOF callback from the native event thread. Never touched from Java UI code.
+static jobject g_player = nullptr;
 static std::mutex g_mutex;
+
+// Native mpv event loop (O-17/O-18). Runs on its own thread, never touches
+// Java UI objects directly and never takes g_mutex: it only calls
+// mpv_wait_event on the handle captured at thread start and, on EOF,
+// attaches to the JVM to invoke MpvPlayer.onNativeEofReached().
+static std::thread g_eventThread;
+static std::atomic<bool> g_eventLoopRunning{false};
+
+static const char *kScreenshotDir = "/storage/emulated/0/Pictures/MyPlayer";
+
+static void mkdirs(const char *path) {
+    if (!path || !*path) return;
+    std::string current;
+    for (const char *p = path; *p; ++p) {
+        current += *p;
+        if (*p == '/' && current.size() > 1) {
+            mkdir(current.c_str(), 0755);
+        }
+    }
+    mkdir(path, 0755);
+}
+
+static void handleLogMessage(mpv_event_log_message *msg) {
+    if (!msg || !msg->text) return;
+    int prio = ANDROID_LOG_DEBUG;
+    if (msg->level) {
+        std::string level = msg->level;
+        if (level == "fatal" || level == "error") prio = ANDROID_LOG_ERROR;
+        else if (level == "warn") prio = ANDROID_LOG_WARN;
+        else if (level == "info") prio = ANDROID_LOG_INFO;
+        else if (level == "verbose") prio = ANDROID_LOG_VERBOSE;
+    }
+    std::string text = msg->text;
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+    __android_log_print(prio, "MyPlayerMPV", "[%s] %s",
+                        msg->prefix ? msg->prefix : "mpv", text.c_str());
+}
+
+// Called on the native event thread when playback reaches end-of-file.
+// Attaches to the JVM for the duration of the call only.
+static void notifyEofReached() {
+    if (!g_vm || !g_player) return;
+    JNIEnv *env = nullptr;
+    bool attached = false;
+    if (g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+            LOGE("failed to attach event thread to JVM for EOF callback");
+            return;
+        }
+        attached = true;
+    }
+    jclass cls = env->GetObjectClass(g_player);
+    if (cls) {
+        // Must match MpvPlayer.onNativeEofReached(): ()V in Kotlin.
+        jmethodID mid = env->GetMethodID(cls, "onNativeEofReached", "()V");
+        if (mid) {
+            env->CallVoidMethod(g_player, mid);
+            if (env->ExceptionCheck()) {
+                LOGE("exception in onNativeEofReached callback");
+                env->ExceptionClear();
+            }
+        } else {
+            LOGE("MpvPlayer.onNativeEofReached()V not found");
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        }
+        env->DeleteLocalRef(cls);
+    }
+    if (attached) g_vm->DetachCurrentThread();
+}
+
+static void eventLoop(mpv_handle *handle) {
+    while (g_eventLoopRunning.load()) {
+        mpv_event *event = mpv_wait_event(handle, 1.0);
+        if (!event) continue;
+        switch (event->event_id) {
+            case MPV_EVENT_SHUTDOWN:
+                return;
+            case MPV_EVENT_LOG_MESSAGE:
+                handleLogMessage(static_cast<mpv_event_log_message *>(event->data));
+                break;
+            case MPV_EVENT_END_FILE: {
+                auto *endFile = static_cast<mpv_event_end_file *>(event->data);
+                if (endFile && endFile->reason == MPV_END_FILE_REASON_EOF) {
+                    LOGI("end of file reached");
+                    notifyEofReached();
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+
+// Caller must hold g_mutex. Stops the event loop, destroys the mpv handle
+// and drops all global refs. Safe to call when nothing was created yet.
+// The event thread never takes g_mutex, so joining it here cannot deadlock.
+static void destroyMpvLocked(JNIEnv *env) {
+    g_eventLoopRunning.store(false);
+    if (g_mpv) {
+        // Wakes mpv_wait_event with MPV_EVENT_SHUTDOWN so the event
+        // thread exits promptly.
+        mpv_terminate_destroy(g_mpv);
+        g_mpv = nullptr;
+    }
+    if (g_eventThread.joinable()) g_eventThread.join();
+    if (g_surface) {
+        env->DeleteGlobalRef(g_surface);
+        g_surface = nullptr;
+    }
+    if (g_context) {
+        env->DeleteGlobalRef(g_context);
+        g_context = nullptr;
+    }
+    if (g_player) {
+        env->DeleteGlobalRef(g_player);
+        g_player = nullptr;
+    }
+}
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     g_vm = vm;
@@ -25,19 +154,27 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject, jobject context) {
+Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject thiz, jobject context) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_mpv) return JNI_TRUE;
+    // O-28: a second MpvPlayer must not silently no-op on the stale handle.
+    // Tear the old handle down first, then build a fresh one.
+    if (g_mpv) {
+        LOGI("nativeCreate called while a handle exists; destroying the old handle first");
+        destroyMpvLocked(env);
+    }
 
     setlocale(LC_NUMERIC, "C");
     if (g_vm) av_jni_set_java_vm(g_vm, nullptr);
     if (g_context) env->DeleteGlobalRef(g_context);
     g_context = env->NewGlobalRef(context);
     if (g_context) av_jni_set_android_app_ctx(g_context, nullptr);
+    if (g_player) env->DeleteGlobalRef(g_player);
+    g_player = env->NewGlobalRef(thiz);
 
     g_mpv = mpv_create();
     if (!g_mpv) {
         LOGE("mpv_create failed");
+        destroyMpvLocked(env);
         return JNI_FALSE;
     }
 
@@ -52,14 +189,26 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject, jo
     mpv_set_option_string(g_mpv, "keep-open", "yes");
     mpv_set_option_string(g_mpv, "input-default-bindings", "no");
     mpv_set_option_string(g_mpv, "osc", "no");
+    // Screenshot target (PlayerScreen issues the "screenshot" command):
+    // /storage/emulated/0/Pictures/MyPlayer, created here if missing.
+    mkdirs(kScreenshotDir);
+    mpv_set_option_string(g_mpv, "screenshot-directory", kScreenshotDir);
 
     int result = mpv_initialize(g_mpv);
     if (result < 0) {
         LOGE("mpv_initialize failed: %s", mpv_error_string(result));
-        mpv_terminate_destroy(g_mpv);
-        g_mpv = nullptr;
+        destroyMpvLocked(env);
         return JNI_FALSE;
     }
+
+    // O-17: route mpv's own log (decode/VO errors included) to logcat and
+    // start the event loop that also delivers EOF (O-18).
+    int logResult = mpv_request_log_messages(g_mpv, "all=info");
+    if (logResult < 0) {
+        LOGE("mpv_request_log_messages failed: %s", mpv_error_string(logResult));
+    }
+    g_eventLoopRunning.store(true);
+    g_eventThread = std::thread(eventLoop, g_mpv);
     return JNI_TRUE;
 }
 
@@ -77,18 +226,34 @@ Java_com_example_myplayer_player_MpvPlayer_nativeSetSurface(JNIEnv *env, jobject
         env->DeleteGlobalRef(g_surface);
         g_surface = nullptr;
     }
-    if (surface) {
-        g_surface = env->NewGlobalRef(surface);
-        if (!g_surface) {
-            LOGE("unable to retain Android Surface");
-            return;
-        }
-        mpv_set_option_string(g_mpv, "force-window", "yes");
+    if (!surface) return;
+    g_surface = env->NewGlobalRef(surface);
+    if (!g_surface) {
+        LOGE("unable to retain Android Surface");
+        return;
+    }
+    mpv_set_option_string(g_mpv, "force-window", "yes");
+    // O-29: re-attaching the GPU video output can fail transiently (the old
+    // VO may still be tearing down). Retry once instead of leaving vo=null,
+    // which would strand playback as audio-only with no picture.
+    bool attached = false;
+    for (int attempt = 0; attempt < 2 && !attached; ++attempt) {
         int64_t wid = reinterpret_cast<intptr_t>(g_surface);
-        int result = mpv_set_option(g_mpv, "wid", MPV_FORMAT_INT64, &wid);
-        if (result < 0) LOGE("setting Android surface failed: %s", mpv_error_string(result));
+        int widResult = mpv_set_option(g_mpv, "wid", MPV_FORMAT_INT64, &wid);
+        if (widResult < 0) {
+            LOGE("setting Android surface failed (attempt %d): %s", attempt + 1, mpv_error_string(widResult));
+            continue;
+        }
         int voResult = mpv_set_property_string(g_mpv, "vo", "gpu");
-        if (voResult < 0) LOGE("reattaching GPU video output failed: %s", mpv_error_string(voResult));
+        if (voResult < 0) {
+            LOGE("reattaching GPU video output failed (attempt %d): %s", attempt + 1, mpv_error_string(voResult));
+            mpv_set_property_string(g_mpv, "vo", "null");
+            continue;
+        }
+        attached = true;
+    }
+    if (!attached) {
+        LOGE("video output reattach failed after 2 attempts; playback continues audio-only until the next surface change");
     }
 }
 
@@ -104,15 +269,33 @@ Java_com_example_myplayer_player_MpvPlayer_nativeLoad(JNIEnv *env, jobject, jstr
 }
 
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeAddSubtitle(JNIEnv *env, jobject, jstring path) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_mpv || !path) return;
+    if (!g_mpv || !path) return JNI_FALSE;
     const char *value = env->GetStringUTFChars(path, nullptr);
     const char *args[] = {"sub-add", value, "select", nullptr};
     int result = mpv_command(g_mpv, args);
-    if (result < 0) LOGE("adding external subtitle failed: %s", mpv_error_string(result));
     env->ReleaseStringUTFChars(path, value);
+    if (result < 0) {
+        LOGE("adding external subtitle failed: %s", mpv_error_string(result));
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeLoadConfigFile(JNIEnv *env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !path) return JNI_FALSE;
+    const char *value = env->GetStringUTFChars(path, nullptr);
+    int result = mpv_load_config_file(g_mpv, value);
+    env->ReleaseStringUTFChars(path, value);
+    if (result < 0) {
+        LOGE("loading mpv config file failed: %s", mpv_error_string(result));
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -156,6 +339,33 @@ static std::string nodeString(const mpv_node *node) {
     return "";
 }
 
+// O-25: escape one string for embedding in a JSON string literal, so a
+// '|' (or quote/backslash/newline) inside a track title cannot shift fields.
+static std::string jsonEscape(const std::string &value) {
+    std::string out;
+    out.reserve(value.size() + 2);
+    for (unsigned char c : value) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+        }
+    }
+    return out;
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeGetTracks(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -173,8 +383,10 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetTracks(JNIEnv *env, jobject)
             const mpv_node *title = nodeMapGet(item, "title");
             const mpv_node *lang = nodeMapGet(item, "lang");
             const mpv_node *selected = nodeMapGet(item, "selected");
-            std::string row = nodeString(id) + "|" + nodeString(type) + "|" +
-                nodeString(title) + "|" + nodeString(lang) + "|" + nodeString(selected);
+            // O-25: one JSON array per row instead of '|'-joined fields.
+            std::string row = "[\"" + jsonEscape(nodeString(id)) + "\",\"" +
+                jsonEscape(nodeString(type)) + "\",\"" + jsonEscape(nodeString(title)) + "\",\"" +
+                jsonEscape(nodeString(lang)) + "\",\"" + jsonEscape(nodeString(selected)) + "\"]";
             rows.push_back(row);
         }
     }
@@ -232,18 +444,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetString(JNIEnv *env, jobject,
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeDestroy(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_mpv) {
-        mpv_terminate_destroy(g_mpv);
-        g_mpv = nullptr;
-    }
-    if (g_surface) {
-        env->DeleteGlobalRef(g_surface);
-        g_surface = nullptr;
-    }
-    if (g_context) {
-        env->DeleteGlobalRef(g_context);
-        g_context = nullptr;
-    }
+    destroyMpvLocked(env);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
