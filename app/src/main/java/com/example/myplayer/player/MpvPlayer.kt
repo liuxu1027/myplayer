@@ -22,6 +22,7 @@ class MpvPlayer {
     private external fun nativeCreate(context: Context): Boolean
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeLoad(uri: String)
+    private external fun nativeAddSubtitle(path: String)
     private external fun nativeSetProperty(name: String, value: String)
     private external fun nativeGetTracks(): Array<String>
     private external fun nativeCommand(command: String)
@@ -43,6 +44,8 @@ class MpvPlayer {
         pendingSurface = surface
         if (initialized) nativeSetSurface(surface)
     }
+
+    fun addSubtitle(path: String) { if (initialized) nativeAddSubtitle(path) }
 
     fun play(uri: String) {
         check(initialized) { "libmpv is not initialized" }
