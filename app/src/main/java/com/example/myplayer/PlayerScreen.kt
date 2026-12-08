@@ -66,6 +66,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var videoPanX by remember { mutableFloatStateOf(0f) }
     var videoPanY by remember { mutableFloatStateOf(0f) }
     val audioManager = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager }
+    val latestPosition by rememberUpdatedState(position)
+    val latestDuration by rememberUpdatedState(duration)
     var brightness by remember {
         mutableFloatStateOf((activity?.window?.attributes?.screenBrightness ?: -1f).let { if (it < 0f) 0.5f else it })
     }
@@ -136,7 +138,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         key(uri) { AndroidView(
             modifier = Modifier.fillMaxSize()
-                .pointerInput(uri, duration, position, leftHanded) {
+                .pointerInput(uri, leftHanded) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var last = down.position
@@ -201,7 +203,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                             }
                         } while (event.changes.any { it.pressed })
                         if (!multi && mode == 1 && dragOffset != 0f) {
-                            player.seekTo((position + dragOffset).coerceIn(0f, duration).toDouble())
+                            player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
                             dragOffset = 0f
                         }
                         if (multi) {
