@@ -105,6 +105,17 @@ Java_com_example_myplayer_player_MpvPlayer_nativeLoad(JNIEnv *env, jobject, jstr
 
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeAddSubtitle(JNIEnv *env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !path) return;
+    const char *value = env->GetStringUTFChars(path, nullptr);
+    const char *args[] = {"sub-add", value, "select", nullptr};
+    int result = mpv_command(g_mpv, args);
+    if (result < 0) LOGE("adding external subtitle failed: %s", mpv_error_string(result));
+    env->ReleaseStringUTFChars(path, value);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeSetProperty(JNIEnv *env, jobject, jstring name, jstring value) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !name || !value) return;
