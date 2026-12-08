@@ -200,7 +200,7 @@ private fun MyPlayerApp(initialUri: String?) {
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
                     onPlayDemo = { currentUri = it },
-                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" },
+                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "空间" },
                     onPlayHistory = { currentUri = it }
                 )
                 "文件" -> FileSection(
@@ -217,7 +217,7 @@ private fun MyPlayerApp(initialUri: String?) {
                     onOpenUrl = { showUrlDialog = true },
                     onOpenLocal = { selectedTab = "文件"; openVideoPicker() },
                     onPlayDemo = { currentUri = it },
-                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "文件" },
+                    onOpenCategory = { requestedMediaFilter = it; selectedTab = "空间" },
                     onPlayHistory = { currentUri = it }
                 )
             }
@@ -401,7 +401,7 @@ private fun HomeScreen(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf("全部媒体", "待整理") + customSpaces).forEach { name ->
-                AssistChip(onClick = { if (name == "全部媒体") onOpenLocal() else onOpenCategory(name) }, label = { Text(name) })
+                AssistChip(onClick = { if (name == "全部媒体") onOpenCategory("全部") else onOpenCategory(name) }, label = { Text(name) })
             }
         }
 
@@ -557,7 +557,7 @@ private fun FileSection(
             deleteMessage = "无法删除：${e.localizedMessage ?: e.javaClass.simpleName}"
         }
     }
-    var expandedFolders by remember(media) { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedFolders by remember(media) { mutableStateOf(setOf("媒体")) }
     val grouped = remember(media, filter, excludedFolders, searchText, assignmentVersion) {
         media.asSequence()
             .filter { item -> item.folder !in excludedFolders }
@@ -572,7 +572,7 @@ private fun FileSection(
                     else -> true
                 }
             }
-            .groupBy { it.folder.ifBlank { "未知文件夹" } }
+            .groupBy { "媒体" }
             .toSortedMap()
     }
     val visibleCount = remember(grouped) { grouped.values.sumOf { it.size } }
