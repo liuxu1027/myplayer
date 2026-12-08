@@ -51,7 +51,15 @@ private val PlayerAccent = Color(0xFF83DCCB)
 private val PlayerMuted = Color(0xFF9AA8B5)
 
 @Composable
-fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(uri), onSelectMedia: (String) -> Unit = {}) {
+fun PlayerScreen(
+    uri: String,
+    onBack: () -> Unit,
+    queue: List<String> = listOf(uri),
+    onSelectMedia: (String) -> Unit = {},
+    resumePositionMs: Long = 0L,
+    onVideoAspectChanged: (android.util.Rational) -> Unit = {},
+    pipAspectRatio: android.util.Rational = android.util.Rational(16, 9)
+) {
     val context = LocalContext.current
     val player = remember(uri) { MpvPlayer() }
     val activity = context as? android.app.Activity
@@ -85,7 +93,9 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
         }
     }
 
-    var ready by remember { mutableStateOf(false) }
+    // libmpv 初始化三态：0=初始化中 1=成功 2=失败（初始化中不显示失败文案）
+    var initState by remember { mutableStateOf(0) }
+    val ready = initState == 1
     var surfaceReady by remember(uri) { mutableStateOf(false) }
     var mediaLoadStarted by remember(uri) { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
@@ -111,35 +121,52 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var subtitleBorder by remember { mutableFloatStateOf(playerPrefs.getString("sub-border-size", "2.0")?.toFloatOrNull() ?: 2f) }
     var subtitleBold by remember { mutableStateOf(playerPrefs.getString("sub-bold", "no") == "yes") }
     var subtitleColor by remember { mutableStateOf(playerPrefs.getString("sub-color", "#FFFFFF") ?: "#FFFFFF") }
-    var externalSubtitleName by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var gestureHint by remember { mutableStateOf("") }
+    // 切歌后清掉：外挂字幕名只属于当前视频
+    var externalSubtitleName by remember(uri) { mutableStateOf("") }
+    // 发起选择时记下当时的 uri；选完若已切歌就丢弃，避免字幕写到新视频上
+    var subtitleTargetUri by remember { mutableStateOf("") }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
-        if (picked != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            kotlinx.coroutines.MainScope().launch {
-                val loaded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val display = context.contentResolver.query(picked, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                        val ext = display?.substringAfterLast('.', "srt")?.lowercase()?.takeIf { it in listOf("srt","ass","ssa","vtt","sub","smi") } ?: "srt"
-                        val target = java.io.File(context.cacheDir, "external_subtitle_" + System.currentTimeMillis() + "." + ext)
-                        context.contentResolver.openInputStream(picked)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
-                        target.absolutePath to (display ?: target.name)
-                    }.getOrNull()
-                }
-                if (loaded != null) { player.addSubtitle(loaded.first); externalSubtitleName = loaded.second }
+        if (picked == null || subtitleTargetUri != uri) return@rememberLauncherForActivityResult
+        runCatching { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val display = context.contentResolver.query(picked, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    val ext = display?.substringAfterLast('.', "srt")?.lowercase()?.takeIf { it in listOf("srt", "ass", "ssa", "vtt", "sub", "smi") } ?: "srt"
+                    // 复用固定文件名，写之前删掉旧的 external_subtitle_* 缓存，不再每选一次多一个文件
+                    context.cacheDir.listFiles { f -> f.name.startsWith("external_subtitle") }?.forEach { it.delete() }
+                    val stream = context.contentResolver.openInputStream(picked) ?: return@runCatching null
+                    val target = java.io.File(context.cacheDir, "external_subtitle.$ext")
+                    stream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                    target.absolutePath to (display ?: target.name)
+                }.getOrNull()
+            }
+            if (loaded == null) {
+                gestureHint = "字幕文件读取失败"
+                return@launch
+            }
+            if (subtitleTargetUri != uri) return@launch
+            // MpvPlayer.addSubtitle 按 JNI sub-add 返回值返回 Boolean（另一侧改造中）；只在成功时显示已加载
+            val ok = player.addSubtitle(loaded.first)
+            if (ok) {
+                externalSubtitleName = loaded.second
+            } else {
+                gestureHint = "字幕加载失败，请换一个文件试试"
             }
         }
     }
     var landscape by remember { mutableStateOf(false) }
-    var loopEnabled by remember { mutableStateOf(false) }
-    var abStart by remember { mutableFloatStateOf(-1f) }
-    var abEnd by remember { mutableFloatStateOf(-1f) }
+    var loopEnabled by remember(uri) { mutableStateOf(false) }
+    var abStart by remember(uri) { mutableFloatStateOf(-1f) }
+    var abEnd by remember(uri) { mutableFloatStateOf(-1f) }
     var timerMinutes by remember { mutableIntStateOf(0) }
     var timerActive by remember { mutableStateOf(false) }
     var leftHanded by remember { mutableStateOf(false) }
-    var backgroundAudio by remember { mutableStateOf(false) }
+    var backgroundAudio by remember(uri) { mutableStateOf(false) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
-    var gestureHint by remember { mutableStateOf("") }
     LaunchedEffect(gestureHint, seekPreview) {
         if (gestureHint.isNotBlank() && seekPreview < 0f) {
             delay(850)
@@ -153,6 +180,32 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     val latestPlaying by rememberUpdatedState(playing)
     val latestPosition by rememberUpdatedState(position)
     val latestDuration by rememberUpdatedState(duration)
+    val latestQueue by rememberUpdatedState(queue)
+    val latestOnSelectMedia by rememberUpdatedState(onSelectMedia)
+    var eofNotice by remember(uri) { mutableStateOf(false) }
+    // 播放历史只在暂停/切歌/退出时写一次，不再每秒重建 JSON 写盘；
+    // updated 字段用于按更新时间排序（最新在前），不再是摆设
+    val saveHistory = {
+        val p = latestPosition
+        val d = latestDuration
+        if (p > 0f) {
+            val prefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+            prefs.edit().putString("uri", uri).putString("name", displayName)
+                .putFloat("position", p).putFloat("duration", d).apply()
+            val oldHistory = runCatching { org.json.JSONArray(prefs.getString("items", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
+            val rest = (0 until oldHistory.length()).mapNotNull { oldHistory.optJSONObject(it) }
+                .filter { it.optString("uri") != uri }
+                .sortedByDescending { it.optLong("updated", 0L) }
+            val newHistory = org.json.JSONArray()
+                .put(org.json.JSONObject().put("uri", uri).put("name", displayName).put("position", p).put("duration", d).put("updated", System.currentTimeMillis()))
+            rest.take(29).forEach { newHistory.put(it) }
+            prefs.edit().putString("items", newHistory.toString()).apply()
+        }
+    }
+
+    LaunchedEffect(playing) {
+        if (playing) eofNotice = false else saveHistory()
+    }
     var brightness by remember {
         mutableFloatStateOf(runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f).coerceIn(0.02f, 1f))
     }
@@ -211,8 +264,24 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     }
 
     DisposableEffect(player, uri) {
-        ready = player.initialize(context)
-        if (ready) {
+        initState = if (player.initialize(context)) 1 else 2
+        if (initState == 1) {
+            // 播到结尾：JNI 事件循环回调（MpvPlayer.onEofReached，另一侧改造中）
+            player.onEofReached = {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    playing = false
+                    eofNotice = true
+                    val idx = latestQueue.indexOf(uri)
+                    if (idx >= 0 && idx < latestQueue.lastIndex) {
+                        latestOnSelectMedia(latestQueue[idx + 1])
+                    } else {
+                        gestureHint = "播放已结束"
+                    }
+                }
+            }
+            // mpv.conf 编辑器（MainActivity 侧）与播放器共用此文件；不存在时跳过
+            val confFile = java.io.File(context.filesDir, "mpv.conf")
+            if (confFile.exists()) player.loadConfigFile(confFile.absolutePath)
             val prefs = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
             // MKV/WebM files can contain codecs or profiles that trigger device-specific
             // MediaCodec failures on some Android devices. Use FFmpeg software decoding
@@ -238,8 +307,13 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             val audioMode = prefs.getString("audio-channel", "auto") ?: "auto"
             if (audioMode == "stereo") player.setProperty("audio-channels", "stereo")
             else if (audioMode == "original") player.setProperty("audio-channels", "auto")
+            // 切歌重置：新 player 默认无 AB 循环、无文件循环、视频轨道自动
+            player.setProperty("ab-loop-a", "no")
+            player.setProperty("ab-loop-b", "no")
+            player.setProperty("loop-file", "no")
+            player.setProperty("vid", "auto")
         }
-        onDispose { player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        onDispose { saveHistory(); player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
     LaunchedEffect(ready, surfaceReady, uri) {
@@ -248,49 +322,66 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             player.play(uri)
         }
         if (ready && surfaceReady) {
-            val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-            if (recent.getString("uri", null) == uri) {
-                val resumeAt = recent.getFloat("position", 0f)
-                if (resumeAt > 5f) {
-                    delay(900)
-                    player.seekTo(resumeAt.toDouble())
-                }
+            // 断点续播：优先用 MainActivity 传进来的历史项 position，其次才是本机 recent 单条
+            val resumeAtSec = if (resumePositionMs > 0L) {
+                resumePositionMs / 1000f
+            } else {
+                val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+                if (recent.getString("uri", null) == uri) recent.getFloat("position", 0f) else 0f
+            }
+            if (resumeAtSec > 5f) {
+                delay(900)
+                player.seekTo(resumeAtSec.toDouble())
             }
         }
-        while (ready) {
+        var lastPersistMs = 0L
+        var lastReportedAspect = 0f
+        var tick = 0
+        while (initState == 1) {
             val d = player.duration()
             val p = player.timePosition()
-            val aspect = player.videoAspect()
-            val width = player.numericProperty("width")
-            val height = player.numericProperty("height")
-            val fps = player.numericProperty("container-fps")
-            val bitrate = player.numericProperty("video-bitrate")
-            val codec = player.stringProperty("video-codec")
-            if (width > 0.0) videoWidth = width.toInt()
-            if (height > 0.0) videoHeight = height.toInt()
-            if (fps > 0.0) videoFps = fps.toFloat()
-            if (bitrate > 0.0) videoBitrate = bitrate.toLong()
-            if (codec.isNotBlank()) videoCodec = codec
-            if (aspect.isFinite() && aspect in 0.42..2.39) {
-                videoAspect = aspect.toFloat()
-                if (android.os.Build.VERSION.SDK_INT >= 26) runCatching { (activity as? MainActivity)?.updatePipAspect(aspect) }
-            }
             if (d > 0.0) duration = d.toFloat()
             if (p >= 0.0) {
                 position = p.toFloat().coerceAtMost(duration)
-                context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
-                    .putString("uri", uri).putString("name", displayName).putFloat("position", p.toFloat())
-                    .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
-                val historyPrefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-                val oldHistory = runCatching { org.json.JSONArray(historyPrefs.getString("items", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
-                val newHistory = org.json.JSONArray().put(org.json.JSONObject().put("uri", uri).put("name", displayName).put("position", p).put("updated", System.currentTimeMillis()))
-                for (i in 0 until oldHistory.length()) {
-                    val entry = oldHistory.optJSONObject(i) ?: continue
-                    if (entry.optString("uri") != uri && newHistory.length() < 30) newHistory.put(entry)
+                // 播放进度每 5 秒落盘一次，不再每秒写 SharedPreferences
+                val now = System.currentTimeMillis()
+                if (now - lastPersistMs >= 5000L) {
+                    lastPersistMs = now
+                    context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
+                        .putString("uri", uri).putString("name", displayName).putFloat("position", p.toFloat())
+                        .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
                 }
-                historyPrefs.edit().putString("items", newHistory.toString()).apply()
             }
-            tracks = player.tracks()
+            // aspect 决定画面尺寸与 PiP 比例，必须每轮读（变化时才回调出去）；
+            // 其余数值属性只在信息面板打开时读
+            val aspect = player.videoAspect()
+            if (aspect.isFinite() && aspect in 0.42..2.39) {
+                videoAspect = aspect.toFloat()
+                if (aspect.toFloat() != lastReportedAspect) {
+                    lastReportedAspect = aspect.toFloat()
+                    if (android.os.Build.VERSION.SDK_INT >= 26) {
+                        onVideoAspectChanged(android.util.Rational((aspect * 1000).toInt(), 1000))
+                    }
+                }
+            }
+            if (infoPanelVisible) {
+                val width = player.numericProperty("width")
+                val height = player.numericProperty("height")
+                val fps = player.numericProperty("container-fps")
+                val bitrate = player.numericProperty("video-bitrate")
+                val codec = player.stringProperty("video-codec")
+                if (width > 0.0) videoWidth = width.toInt()
+                if (height > 0.0) videoHeight = height.toInt()
+                if (fps > 0.0) videoFps = fps.toFloat()
+                if (bitrate > 0.0) videoBitrate = bitrate.toLong()
+                if (codec.isNotBlank()) videoCodec = codec
+            }
+            // 轨道列表变化很慢：每 5 秒查一次，且仅在内容变化时才更新状态
+            tick++
+            if (tick % 5 == 1) {
+                val fresh = player.tracks()
+                if (fresh != tracks) tracks = fresh
+            }
             if (abStart >= 0f && abEnd > abStart && position >= abEnd) player.seekTo(abStart.toDouble())
             delay(1000)
         }
@@ -313,98 +404,116 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
 
     LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0 } }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    // 手势层挂在最外层全屏容器上（原来挂在视频 Surface 上，黑边区域收不到手势）。
+    // 两个 pointerInput 的顺序有讲究：拖拽在链上位于点按内侧，主流程（Main）先跑到拖拽，
+    // 此时 down 是否被消费只反映子控件（按钮/进度条）；点按随后才消费 down。
+    // 所以拖拽层用 down.isConsumed 判断手势是否落在子控件上，落在控件上就让给控件。
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { controlsVisible = !controlsVisible },
+                    onDoubleTap = {
+                        playing = !playing
+                        player.setPaused(!playing)
+                    }
+                )
+            }
+            .pointerInput(uri, leftHanded) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // 手势起点落在子控件（按钮/进度条）上：down 已被子控件消费，
+                    // 本次手势归子控件，拖拽层不跟踪（否则拖进度条会同时触发手势快进/音量）。
+                    // 空白区与黑边的 down 一定未被消费，判定逻辑与原来完全一致。
+                    if (down.isConsumed) return@awaitEachGesture
+                    var last = down.position
+                    var total = Offset.Zero
+                    var mode = 0
+                    var multi = false
+                    var previousDistance = 0f
+                    var previousCentroid = Offset.Zero
+                    var initialBrightness = brightness
+                    var initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    var localZoom = videoZoom
+                    var localPanX = videoPanX
+                    var localPanY = videoPanY
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size >= 2) {
+                            multi = true
+                            mode = 3
+                            val a = pressed[0].position
+                            val b = pressed[1].position
+                            val centroid = (a + b) / 2f
+                            val distance = (a - b).getDistance().coerceAtLeast(1f)
+                            if (previousDistance > 0f) {
+                                val factor = distance / previousDistance
+                                localZoom = (localZoom + kotlin.math.ln(factor.toDouble()).div(kotlin.math.ln(2.0)).toFloat()).coerceIn(-1f, 2f)
+                                localPanX = (localPanX + (centroid.x - previousCentroid.x) / size.width * 2f).coerceIn(-1f, 1f)
+                                localPanY = (localPanY + (centroid.y - previousCentroid.y) / size.height * 2f).coerceIn(-1f, 1f)
+                                player.setProperty("video-zoom", localZoom.toString())
+                                player.setProperty("video-pan-x", localPanX.toString())
+                                player.setProperty("video-pan-y", localPanY.toString())
+                            }
+                            previousDistance = distance
+                            previousCentroid = centroid
+                            pressed.forEach { it.consume() }
+                        } else if (pressed.size == 1 && !multi) {
+                            val change = pressed[0]
+                            val delta = change.position - last
+                            total += delta
+                            if (mode == 0 && total.getDistance() > viewConfiguration.touchSlop) {
+                                // 子控件（如底部进度条）已先消费了这次移动：它在主流程里比手势层先收到事件。
+                                // 放弃本次手势，避免拖进度条时同时触发手势快进/音量。
+                                if (change.isConsumed) return@awaitEachGesture
+                                mode = if (kotlin.math.abs(total.x) >= kotlin.math.abs(total.y)) 1 else 2
+                            }
+                            if (mode == 1) {
+                                dragOffset += delta.x / size.width * 60f
+                                seekPreview = (latestPosition + dragOffset).coerceIn(0f, latestDuration)
+                                gestureHint = if (dragOffset >= 0f) "快进 ${formatTime(seekPreview)}" else "快退 ${formatTime(seekPreview)}"
+                                change.consume()
+                            } else if (mode == 2) {
+                                val leftSide = down.position.x < size.width / 2f
+                                if (leftSide xor leftHanded) {
+                                    brightness = (initialBrightness - total.y / size.height).coerceIn(0.02f, 1f)
+                                    activity?.window?.let { window ->
+                                        val attrs = window.attributes
+                                        attrs.screenBrightness = brightness
+                                        window.attributes = attrs
+                                    }
+                                    gestureHint = "☀ ${(brightness * 100).toInt()}%"
+                                } else {
+                                    val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                    val next = (initialVolume - total.y / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                    gestureHint = "🔊 ${(next * 100f / maxVolume.coerceAtLeast(1)).toInt()}%"
+                                }
+                                change.consume()
+                            }
+                            last = change.position
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (!multi && mode == 1 && dragOffset != 0f) {
+                        player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
+                        dragOffset = 0f
+                        seekPreview = -1f
+                        gestureHint = ""
+                    }
+                    if (multi) {
+                        videoZoom = localZoom
+                        videoPanX = localPanX
+                        videoPanY = localPanY
+                    }
+                }
+            }
+    ) {
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
         val fittedWidth = if (containerAspect > videoAspect) maxHeight * videoAspect else maxWidth
         val fittedHeight = if (containerAspect > videoAspect) maxHeight else maxWidth / videoAspect
         key(uri) { AndroidView(
-            modifier = Modifier.size(fittedWidth, fittedHeight).align(Alignment.Center)
-                .pointerInput(uri, leftHanded) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        var last = down.position
-                        var total = Offset.Zero
-                        var mode = 0
-                        var multi = false
-                        var previousDistance = 0f
-                        var previousCentroid = Offset.Zero
-                        var initialBrightness = brightness
-                        var initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                        var localZoom = videoZoom
-                        var localPanX = videoPanX
-                        var localPanY = videoPanY
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.size >= 2) {
-                                multi = true
-                                mode = 3
-                                val a = pressed[0].position
-                                val b = pressed[1].position
-                                val centroid = (a + b) / 2f
-                                val distance = (a - b).getDistance().coerceAtLeast(1f)
-                                if (previousDistance > 0f) {
-                                    val factor = distance / previousDistance
-                                    localZoom = (localZoom + kotlin.math.ln(factor.toDouble()).div(kotlin.math.ln(2.0)).toFloat()).coerceIn(-1f, 2f)
-                                    localPanX = (localPanX + (centroid.x - previousCentroid.x) / size.width * 2f).coerceIn(-1f, 1f)
-                                    localPanY = (localPanY + (centroid.y - previousCentroid.y) / size.height * 2f).coerceIn(-1f, 1f)
-                                    player.setProperty("video-zoom", localZoom.toString())
-                                    player.setProperty("video-pan-x", localPanX.toString())
-                                    player.setProperty("video-pan-y", localPanY.toString())
-                                }
-                                previousDistance = distance
-                                previousCentroid = centroid
-                                pressed.forEach { it.consume() }
-                            } else if (pressed.size == 1 && !multi) {
-                                val change = pressed[0]
-                                val delta = change.position - last
-                                total += delta
-                                if (mode == 0 && total.getDistance() > viewConfiguration.touchSlop) {
-                                    mode = if (kotlin.math.abs(total.x) >= kotlin.math.abs(total.y)) 1 else 2
-                                }
-                                if (mode == 1) {
-                                    dragOffset += delta.x / size.width * 60f
-                                    seekPreview = (latestPosition + dragOffset).coerceIn(0f, latestDuration)
-                                    gestureHint = if (dragOffset >= 0f) "快进 ${formatTime(seekPreview)}" else "快退 ${formatTime(seekPreview)}"
-                                    change.consume()
-                                } else if (mode == 2) {
-                                    val leftSide = down.position.x < size.width / 2f
-                                    if (leftSide xor leftHanded) {
-                                        brightness = (initialBrightness - total.y / size.height).coerceIn(0.02f, 1f)
-                                        activity?.window?.let { window ->
-                                            val attrs = window.attributes
-                                            attrs.screenBrightness = brightness
-                                            window.attributes = attrs
-                                        }
-                                        gestureHint = "☀ ${(brightness * 100).toInt()}%"
-                                    } else {
-                                        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                        val next = (initialVolume - total.y / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
-                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                        gestureHint = "🔊 ${(next * 100f / maxVolume.coerceAtLeast(1)).toInt()}%"
-                                    }
-                                    change.consume()
-                                }
-                                last = change.position
-                            }
-                        } while (event.changes.any { it.pressed })
-                        if (!multi && mode == 1 && dragOffset != 0f) {
-                            player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
-                            dragOffset = 0f
-                            seekPreview = -1f
-                            gestureHint = ""
-                        }
-                        if (multi) {
-                            videoZoom = localZoom
-                            videoPanX = localPanX
-                            videoPanY = localPanY
-                        }
-                    }
-                }
-                .pointerInput(Unit) { detectTapGestures(onTap = { controlsVisible = !controlsVisible }, onDoubleTap = {
-                    playing = !playing
-                    player.setPaused(!playing)
-                }) },
+            modifier = Modifier.size(fittedWidth, fittedHeight).align(Alignment.Center),
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -471,7 +580,6 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    FloatingPlayerButton("☷", "更多控制") { activeTool = "更多控制" }
                     FloatingPlayerButton("1×", "倍速") { activeTool = "倍速" }
                     FloatingPlayerButton("▣", "截屏") { player.command("screenshot"); gestureHint = "已截屏" }
                     FloatingPlayerButton("▱", "旋转") {
@@ -490,14 +598,20 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FloatingPlayerButton("ⓘ", "视频信息") { infoPanelVisible = !infoPanelVisible; controlsVisible = true }
-                    FloatingPlayerButton("▧", "投屏") { activeTool = "更多控制" }
                     FloatingPlayerButton("♫", "音轨与声道") { activeTool = "音轨" }
                     FloatingPlayerButton("▤", "字幕") { subtitleSettingsVisible = true; controlsVisible = true }
-                    FloatingPlayerButton("HW", "解码") { activeTool = "更多控制" }
                 }
 
-                if (!ready) {
+                if (initState == 2) {
                     Text("libmpv 初始化失败，请检查运行日志", color = Color.White,
+                        modifier = Modifier.align(Alignment.Center).padding(12.dp))
+                } else if (initState == 0) {
+                    Text("初始化中…", color = Color.White,
+                        modifier = Modifier.align(Alignment.Center).padding(12.dp))
+                }
+
+                if (eofNotice) {
+                    Text("播放已结束", color = Color.White,
                         modifier = Modifier.align(Alignment.Center).padding(12.dp))
                 }
 
@@ -544,7 +658,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FloatingPlayerButton("↔", "画面比例") { activeTool = "画面" }
-                    FloatingPlayerButton("▣", "画中画") { if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()) } }
+                    FloatingPlayerButton("▣", "画中画") { if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build()) } }
                 }
 
                 Text("‹", color = Color.White, fontSize = 31.sp,
@@ -603,7 +717,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             text = {
                 Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                     Text("字幕来源", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Row(Modifier.fillMaxWidth().clickable { subtitlePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "*/*")) }.padding(vertical = 12.dp)) { Text("＋ 添加外部字幕文件", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { subtitleTargetUri = uri; subtitlePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "application/x-ass", "application/x-ssa")) }.padding(vertical = 12.dp)) { Text("＋ 添加外部字幕文件", color = Color.White) }
                     if (externalSubtitleName.isNotBlank()) Text("已加载：$externalSubtitleName", color = PlayerMuted, fontSize = 11.sp)
                     Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "auto") }.padding(vertical = 8.dp)) { Text("自动选择内置字幕", color = Color.White) }
                     Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "no") }.padding(vertical = 8.dp)) { Text("关闭字幕", color = Color.White) }
@@ -660,7 +774,9 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     if (tool == "字幕" || tool == "音轨") {
                         val property = if (tool == "字幕") "sid" else "aid"
                         Row(Modifier.fillMaxWidth().clickable {
-                            player.setProperty(property, "no"); activeTool = null
+                            // “自动选择音轨”必须是 aid=auto；aid=no 会静音（之前误写成 no）
+                            if (tool == "音轨") player.setProperty("aid", "auto") else player.setProperty(property, "no")
+                            activeTool = null
                         }.padding(vertical = 12.dp)) {
                             Text(if (tool == "字幕") "关闭字幕" else "自动选择音轨", color = Color.White)
                         }
@@ -777,5 +893,9 @@ private fun PlayerTool(label: String, onClick: () -> Unit) {
 private fun formatTime(seconds: Float): String {
     if (!seconds.isFinite() || seconds < 0f) return "00:00"
     val total = seconds.toInt()
-    return "%02d:%02d".format(total / 60, total % 60)
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val secs = total % 60
+    return if (hours > 0) "%02d:%02d:%02d".format(hours, minutes, secs)
+    else "%02d:%02d".format(minutes, secs)
 }
