@@ -89,6 +89,9 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     var duration by remember { mutableFloatStateOf(0f) }
     var videoAspect by remember { mutableFloatStateOf(16f / 9f) }
     var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
+    var infoPanelVisible by remember { mutableStateOf(false) }
+    var fileSize by remember { mutableLongStateOf(-1L) }
+    val mediaMime = remember(uri) { runCatching { context.contentResolver.getType(android.net.Uri.parse(uri)) }.getOrNull().orEmpty() }
     var activeTool by remember { mutableStateOf<String?>(null) }
     var landscape by remember { mutableStateOf(false) }
     var loopEnabled by remember { mutableStateOf(false) }
