@@ -613,7 +613,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                                     "AB重复" -> { if (abStart < 0f || abEnd >= 0f) { abStart = position; abEnd = -1f } else { abEnd = position.coerceAtLeast(abStart + 0.5f); player.setProperty("ab-loop-a", abStart.toString()); player.setProperty("ab-loop-b", abEnd.toString()); activeTool = null } }
                                     "截屏" -> { player.command("screenshot"); activeTool = null }
                                     "后台播放" -> { backgroundAudio = !backgroundAudio; player.setProperty("vid", if (backgroundAudio) "no" else "auto"); activeTool = null }
-                                    "旋转屏幕" -> { landscape = !landscape; activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; activeTool = null }
+                                    "旋转屏幕" -> { landscape = !landscape; activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; activeTool = null }
                                     "切换左右手势" -> { leftHanded = !leftHanded; activeTool = null }
                                 }
                             }.padding(vertical = 12.dp)) { Text(action, color = Color.White) }
