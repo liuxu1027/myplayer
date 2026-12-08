@@ -488,20 +488,45 @@ private fun FileSection(
     var excludedFolders by remember { mutableStateOf(excludedPrefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()) }
     var folderAction by remember { mutableStateOf<String?>(null) }
     var fileAction by remember { mutableStateOf<LibraryMedia?>(null) }
-    val deleteLauncher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { result -> if (result.resultCode == android.app.Activity.RESULT_OK) onScan() }
-    fun requestDelete(uris: List<String>) {
-        val parsed = uris.mapNotNull { runCatching { android.net.Uri.parse(it) }.getOrNull() }
-        if (parsed.isEmpty()) return
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            val request = MediaStore.createDeleteRequest(context.contentResolver, parsed)
-            deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
-        } else {
-            parsed.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
+    var deleteMessage by remember { mutableStateOf<String?>(null) }
+    val deleteLauncher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            deleteMessage = "删除已完成"
             onScan()
+        } else {
+            deleteMessage = "系统未授权删除"
+        }
+    }
+    fun requestDelete(uris: List<String>) {
+        val parsed = uris.map { android.net.Uri.parse(it) }
+        if (parsed.isEmpty()) return
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val request = MediaStore.createDeleteRequest(context.contentResolver, parsed)
+                deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+            } else if (android.os.Build.VERSION.SDK_INT == 29) {
+                for (uri in parsed) {
+                    try {
+                        context.contentResolver.delete(uri, null, null)
+                    } catch (security: android.app.RecoverableSecurityException) {
+                        deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(security.userAction.actionIntent.intentSender).build())
+                        return
+                    }
+                }
+                deleteMessage = "删除已完成"
+                onScan()
+            } else {
+                var deleted = 0
+                parsed.forEach { deleted += context.contentResolver.delete(it, null, null) }
+                deleteMessage = if (deleted > 0) "删除已完成" else "没有删除任何文件"
+                onScan()
+            }
+        } catch (e: Exception) {
+            deleteMessage = "无法删除：${e.localizedMessage ?: e.javaClass.simpleName}"
         }
     }
     var expandedFolders by remember(media) { mutableStateOf<Set<String>>(emptySet()) }
-    val grouped = remember(media, filter) {
+    val grouped = remember(media, filter, excludedFolders) {
         media.asSequence()
             .filter { item -> item.folder !in excludedFolders }
             .filter { item ->
@@ -585,6 +610,7 @@ private fun FileSection(
             }
         }
     }
+    deleteMessage?.let { message -> AlertDialog(onDismissRequest = { deleteMessage = null }, title = { Text("文件操作") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { deleteMessage = null }) { Text("确定") } }, containerColor = Panel) }
     folderAction?.let { folder -> AlertDialog(onDismissRequest = { folderAction = null }, title = { Text("文件夹操作") }, text = { Text(folder) }, confirmButton = { TextButton(onClick = { val uris = media.filter { it.folder == folder }.map { it.uri }; folderAction = null; requestDelete(uris) }) { Text("删除文件夹内容", color = Color(0xFFFF7777)) } }, dismissButton = { Row { TextButton(onClick = { val updated = excludedFolders + folder; excludedFolders = updated; excludedPrefs.edit().putStringSet("excluded_folders", updated).apply(); folderAction = null }) { Text("排除此文件夹") }; TextButton(onClick = { folderAction = null }) { Text("取消") } } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
     fileAction?.let { item -> AlertDialog(onDismissRequest = { fileAction = null }, title = { Text("删除媒体文件？") }, text = { Text("将请求系统授权删除：" + item.name) }, confirmButton = { TextButton(onClick = { fileAction = null; requestDelete(listOf(item.uri)) }) { Text("删除", color = Color(0xFFFF7777)) } }, dismissButton = { TextButton(onClick = { fileAction = null }) { Text("取消") } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
 
