@@ -245,11 +245,33 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
+                        private var lastWidth = 0
+                        private var lastHeight = 0
+
                         override fun surfaceCreated(holder: SurfaceHolder) {
-                            player.setSurface(holder.surface)
+                            lastWidth = 0
+                            lastHeight = 0
+                            if (holder.surface.isValid) {
+                                player.setSurface(holder.surface)
+                            }
                         }
-                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            if (width <= 0 || height <= 0 || !holder.surface.isValid) return
+
+                            // SurfaceView may keep the same Surface across an orientation change.
+                            // Rebind it when its buffer dimensions change so libmpv refreshes
+                            // the Android native window / GPU output size.
+                            if (width != lastWidth || height != lastHeight) {
+                                lastWidth = width
+                                lastHeight = height
+                                player.setSurface(holder.surface)
+                            }
+                        }
+
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            lastWidth = 0
+                            lastHeight = 0
                             player.setSurface(null)
                         }
                     })
