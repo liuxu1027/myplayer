@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +54,11 @@ class MainActivity : ComponentActivity() {
                 .build()
             enterPictureInPictureMode(params)
         }
+    }
+
+    override fun onStop() {
+        if (isFinishing) { playerActive = false; pipMode = false }
+        super.onStop()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -451,9 +457,27 @@ private fun FileSection(
     onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit, initialFilter: String = "全部"
 ) {
     var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
+    val context = LocalContext.current
+    val excludedPrefs = remember { context.getSharedPreferences("media_library", android.content.Context.MODE_PRIVATE) }
+    var excludedFolders by remember { mutableStateOf(excludedPrefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()) }
+    var folderAction by remember { mutableStateOf<String?>(null) }
+    var fileAction by remember { mutableStateOf<LibraryMedia?>(null) }
+    val deleteLauncher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { result -> if (result.resultCode == android.app.Activity.RESULT_OK) onScan() }
+    fun requestDelete(uris: List<String>) {
+        val parsed = uris.mapNotNull { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+        if (parsed.isEmpty()) return
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val request = MediaStore.createDeleteRequest(context.contentResolver, parsed)
+            deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+        } else {
+            parsed.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
+            onScan()
+        }
+    }
     var expandedFolders by remember(media) { mutableStateOf<Set<String>>(emptySet()) }
     val grouped = remember(media, filter) {
         media.asSequence()
+            .filter { item -> item.folder !in excludedFolders }
             .filter { item ->
                 when (filter) {
                     "视频" -> item.mime.startsWith("video/")
@@ -504,9 +528,7 @@ private fun FileSection(
                 grouped.forEach { (folder, folderItems) ->
                     item(key = "folder:$folder") {
                         Row(
-                            Modifier.fillMaxWidth().clickable {
-                                expandedFolders = if (folder in expandedFolders) expandedFolders - folder else expandedFolders + folder
-                            }.padding(top = 14.dp, bottom = 7.dp),
+                            Modifier.fillMaxWidth().combinedClickable(onClick = { expandedFolders = if (folder in expandedFolders) expandedFolders - folder else expandedFolders + folder }, onLongClick = { folderAction = folder }).padding(top = 14.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(if (folder in expandedFolders) "▾" else "▸", color = Accent)
@@ -520,7 +542,7 @@ private fun FileSection(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Panel)
-                                .clickable { onPlay(item.uri) }
+                                .combinedClickable(onClick = { onPlay(item.uri) }, onLongClick = { fileAction = item })
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -537,6 +559,9 @@ private fun FileSection(
             }
         }
     }
+    folderAction?.let { folder -> AlertDialog(onDismissRequest = { folderAction = null }, title = { Text("文件夹操作") }, text = { Text(folder) }, confirmButton = { TextButton(onClick = { val uris = media.filter { it.folder == folder }.map { it.uri }; folderAction = null; requestDelete(uris) }) { Text("删除文件夹内容", color = Color(0xFFFF7777)) } }, dismissButton = { Row { TextButton(onClick = { val updated = excludedFolders + folder; excludedFolders = updated; excludedPrefs.edit().putStringSet("excluded_folders", updated).apply(); folderAction = null }) { Text("排除此文件夹") }; TextButton(onClick = { folderAction = null }) { Text("取消") } } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
+    fileAction?.let { item -> AlertDialog(onDismissRequest = { fileAction = null }, title = { Text("删除媒体文件？") }, text = { Text("将请求系统授权删除：" + item.name) }, confirmButton = { TextButton(onClick = { fileAction = null; requestDelete(listOf(item.uri)) }) { Text("删除", color = Color(0xFFFF7777)) } }, dismissButton = { TextButton(onClick = { fileAction = null }) { Text("取消") } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
+
 }
 
 private fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
