@@ -204,6 +204,20 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetDouble(JNIEnv *env, jobject,
     return result < 0 ? -1.0 : value;
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeGetString(JNIEnv *env, jobject, jstring property) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_mpv || !property) return env->NewStringUTF("");
+    const char *name = env->GetStringUTFChars(property, nullptr);
+    char *value = nullptr;
+    int result = mpv_get_property(g_mpv, name, MPV_FORMAT_STRING, &value);
+    env->ReleaseStringUTFChars(property, name);
+    if (result < 0 || !value) return env->NewStringUTF("");
+    jstring output = env->NewStringUTF(value);
+    mpv_free(value);
+    return output;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeDestroy(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
