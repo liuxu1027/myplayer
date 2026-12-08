@@ -595,6 +595,55 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
         }
     }
 
+    if (subtitleSettingsVisible && !pipMode) {
+        AlertDialog(
+            onDismissRequest = { subtitleSettingsVisible = false },
+            title = { Text("字幕设置") },
+            text = {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    Text("字幕来源", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth().clickable { subtitlePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "*/*")) }.padding(vertical = 12.dp)) { Text("＋ 添加外部字幕文件", color = Color.White) }
+                    if (externalSubtitleName.isNotBlank()) Text("已加载：$externalSubtitleName", color = PlayerMuted, fontSize = 11.sp)
+                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "auto") }.padding(vertical = 8.dp)) { Text("自动选择内置字幕", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "no") }.padding(vertical = 8.dp)) { Text("关闭字幕", color = Color.White) }
+                    tracks.filter { it.type == "sub" }.forEach { track ->
+                        Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", track.id) }.padding(vertical = 8.dp)) {
+                            Text((track.title.ifBlank { track.language.ifBlank { "字幕轨道 ${track.id}" } }) + if (track.selected) " ✓" else "", color = if (track.selected) PlayerAccent else Color.White)
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
+                    Text("字幕同步", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    Text("时间偏移：${"%.1f".format(subtitleDelay)} 秒", color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
+                            TextButton(onClick = { subtitleDelay = (subtitleDelay + delta).coerceIn(-30f, 30f); player.setProperty("sub-delay", subtitleDelay.toString()); playerPrefs.edit().putString("sub-delay", subtitleDelay.toString()).apply() }) { Text(if (delta > 0) "+$delta" else "$delta") }
+                        }
+                    }
+                    TextButton(onClick = { subtitleDelay = 0f; player.setProperty("sub-delay", "0"); playerPrefs.edit().putString("sub-delay", "0").apply() }) { Text("重置同步") }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
+                    Text("字幕外观", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    Text("字体大小：${"%.1f".format(subtitleScale)}×", color = Color.White)
+                    Slider(value = subtitleScale, onValueChange = { subtitleScale = it; player.setProperty("sub-scale", it.toString()) }, valueRange = 0.5f..2.5f, onValueChangeFinished = { playerPrefs.edit().putString("sub-scale", subtitleScale.toString()).apply() })
+                    Text("垂直位置：${subtitlePosition.toInt()}%", color = Color.White)
+                    Slider(value = subtitlePosition, onValueChange = { subtitlePosition = it; player.setProperty("sub-pos", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("sub-pos", subtitlePosition.toInt().toString()).apply() })
+                    Text("描边粗细：${"%.1f".format(subtitleBorder)}", color = Color.White)
+                    Slider(value = subtitleBorder, onValueChange = { subtitleBorder = it; player.setProperty("sub-border-size", it.toString()) }, valueRange = 0f..6f, onValueChangeFinished = { playerPrefs.edit().putString("sub-border-size", subtitleBorder.toString()).apply() })
+                    listOf("#FFFFFF" to "白色", "#FFFF00" to "黄色", "#00FF00" to "绿色", "#00BFFF" to "蓝色").forEach { (value, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { subtitleColor = value; player.setProperty("sub-color", value); playerPrefs.edit().putString("sub-color", value).apply() }.padding(vertical = 7.dp)) { Text("●  $label", color = if (subtitleColor == value) PlayerAccent else Color.White) }
+                    }
+                    Row(Modifier.fillMaxWidth().clickable { subtitleBold = !subtitleBold; player.setProperty("sub-bold", if (subtitleBold) "yes" else "no"); playerPrefs.edit().putString("sub-bold", if (subtitleBold) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (subtitleBold) "✓ 粗体字幕" else "□ 粗体字幕", color = Color.White) }
+                    TextButton(onClick = {
+                        subtitleScale=1f; subtitleDelay=0f; subtitlePosition=100f; subtitleBorder=2f; subtitleBold=false; subtitleColor="#FFFFFF"
+                        player.setProperty("sub-scale","1"); player.setProperty("sub-delay","0"); player.setProperty("sub-pos","100"); player.setProperty("sub-border-size","2"); player.setProperty("sub-color","#FFFFFF"); player.setProperty("sub-border-color","#000000"); player.setProperty("sub-bold","no")
+                        playerPrefs.edit().putString("sub-scale","1").putString("sub-delay","0").putString("sub-pos","100").putString("sub-border-size","2").putString("sub-color","#FFFFFF").putString("sub-border-color","#000000").putString("sub-bold","no").apply()
+                    }) { Text("恢复默认字幕样式") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { subtitleSettingsVisible = false }) { Text("完成") } },
+            containerColor = Color(0xFF151D26), titleContentColor = Color.White, textContentColor = PlayerMuted
+        )
+    }
+
     if (!pipMode) activeTool?.let { tool ->
         val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
         val options = when (tool) {
