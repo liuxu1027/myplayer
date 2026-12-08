@@ -274,7 +274,7 @@ private fun HomeScreen(
     onOpenUrl: () -> Unit,
     onOpenLocal: () -> Unit,
     onPlayDemo: (String) -> Unit,
-    onOpenCategory: (String) -> Unit
+    onOpenCategory: (String) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val recentPrefs = remember { context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE) }
