@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -45,20 +46,44 @@ data class LibraryMedia(val uri: String, val name: String, val folder: String, v
 class MainActivity : ComponentActivity() {
     var playerActive by mutableStateOf(false)
     var pipMode by mutableStateOf(false)
+    private var pipAspectRatio = android.util.Rational(16, 9)
+
+    fun updatePipAspect(aspect: Double) {
+        if (!aspect.isFinite() || aspect !in 0.42..2.39) return
+        val width = 1000
+        val height = (width / aspect).toInt().coerceIn(420, 2380)
+        pipAspectRatio = android.util.Rational(width, height)
+        if (pipMode && android.os.Build.VERSION.SDK_INT >= 26) {
+            runCatching { setPictureInPictureParams(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build()) }
+        }
+    }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (playerActive && android.os.Build.VERSION.SDK_INT >= 26) {
             val params = android.app.PictureInPictureParams.Builder()
-                .setAspectRatio(android.util.Rational(16, 9))
+                .setAspectRatio(pipAspectRatio)
                 .build()
             enterPictureInPictureMode(params)
         }
     }
 
     override fun onStop() {
-        if (isFinishing) { playerActive = false; pipMode = false }
+        if (pipMode && !isChangingConfigurations) {
+            playerActive = false
+            pipMode = false
+            finish()
+        } else if (isFinishing) {
+            playerActive = false
+            pipMode = false
+        }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        playerActive = false
+        pipMode = false
+        super.onDestroy()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -451,6 +476,7 @@ private fun SourceCard(title: String, subtitle: String, icon: String, modifier: 
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileSection(
     modifier: Modifier = Modifier, media: List<LibraryMedia>, status: String,
