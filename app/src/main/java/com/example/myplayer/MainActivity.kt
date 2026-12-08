@@ -455,7 +455,6 @@ private fun HomeScreen(
     }
 }
 
-@Composable
 private fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float>> = runCatching {
     val array = org.json.JSONArray(raw ?: "[]")
     (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { Triple(it.optString("uri"), it.optString("name"), it.optDouble("position", 0.0).toFloat()) } }.filter { it.first.isNotBlank() }
@@ -463,6 +462,7 @@ private fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float
 
 private fun writePlaybackHistory(items: List<Triple<String, String, Float>>): String = org.json.JSONArray().apply { items.forEach { put(org.json.JSONObject().put("uri", it.first).put("name", it.second).put("position", it.third.toDouble())) } }.toString()
 
+@Composable
 private fun PosterItem(label: String, title: String, variant: Int, onClick: () -> Unit) {
     Column(Modifier.width(142.dp).clickable { onClick() }) {
         PosterArt(label, Modifier.fillMaxWidth().height(178.dp), variant)
