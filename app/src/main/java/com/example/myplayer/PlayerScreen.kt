@@ -429,6 +429,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    FloatingPlayerButton("ⓘ", "视频信息") { infoPanelVisible = !infoPanelVisible; controlsVisible = true }
                     FloatingPlayerButton("▧", "投屏") { activeTool = "更多控制" }
                     FloatingPlayerButton("♫", "音轨与声道") { activeTool = "音轨" }
                     FloatingPlayerButton("▤", "字幕") { activeTool = "字幕" }
