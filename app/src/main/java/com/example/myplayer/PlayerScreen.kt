@@ -81,6 +81,8 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
     }
 
     var ready by remember { mutableStateOf(false) }
+    var surfaceReady by remember { mutableStateOf(false) }
+    var mediaLoadStarted by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
     var position by remember { mutableFloatStateOf(0f) }
@@ -191,13 +193,16 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
             val audioMode = prefs.getString("audio-channel", "auto") ?: "auto"
             if (audioMode == "stereo") player.setProperty("audio-channels", "stereo")
             else if (audioMode == "original") player.setProperty("audio-channels", "auto")
-            player.play(uri)
         }
         onDispose { player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
-    LaunchedEffect(ready, uri) {
-        if (ready) {
+    LaunchedEffect(ready, surfaceReady, uri) {
+        if (ready && surfaceReady && !mediaLoadStarted) {
+            mediaLoadStarted = true
+            player.play(uri)
+        }
+        if (ready && surfaceReady) {
             val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
             if (recent.getString("uri", null) == uri) {
                 val resumeAt = recent.getFloat("position", 0f)
@@ -336,6 +341,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                         private var lastHeight = 0
 
                         override fun surfaceCreated(holder: SurfaceHolder) {
+                            surfaceReady = true
                             lastWidth = holder.surfaceFrame.width()
                             lastHeight = holder.surfaceFrame.height()
                             if (holder.surface.isValid) {
@@ -357,6 +363,7 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            surfaceReady = false
                             lastWidth = 0
                             lastHeight = 0
                             player.setSurface(null)
@@ -396,7 +403,6 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     FloatingPlayerButton("☷", "更多控制") { activeTool = "更多控制" }
                     FloatingPlayerButton("1×", "倍速") { activeTool = "倍速" }
                     FloatingPlayerButton("▣", "截屏") { player.command("screenshot"); gestureHint = "已截屏" }
-                    FloatingPlayerButton("♫", "音轨") { activeTool = "音轨" }
                     FloatingPlayerButton("▱", "旋转") {
                         landscape = !landscape
                         activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -413,10 +419,9 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FloatingPlayerButton("▧", "投屏") { activeTool = "更多控制" }
-                    FloatingPlayerButton("♫", "音轨") { activeTool = "音轨" }
+                    FloatingPlayerButton("♫", "音轨与声道") { activeTool = "音轨" }
                     FloatingPlayerButton("▤", "字幕") { activeTool = "字幕" }
-                    FloatingPlayerButton("硬解+", "解码") { activeTool = "更多控制" }
-                    FloatingPlayerButton("⋮", "更多") { activeTool = "更多控制" }
+                    FloatingPlayerButton("HW", "解码") { activeTool = "更多控制" }
                 }
 
                 if (!ready) {
@@ -496,6 +501,18 @@ fun PlayerScreen(uri: String, onBack: () -> Unit, queue: List<String> = listOf(u
                             player.setProperty(property, "no"); activeTool = null
                         }.padding(vertical = 12.dp)) {
                             Text(if (tool == "字幕") "关闭字幕" else "自动选择音轨", color = Color.White)
+                        }
+                        if (tool == "音轨") {
+                            Text("音频声道", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                            listOf("自动" to "auto", "立体声" to "stereo", "原始声道" to "original").forEach { (label, mode) ->
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    player.setProperty("audio-channels", if (mode == "original") "auto" else mode)
+                                    context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).edit().putString("audio-channel", mode).apply()
+                                }.padding(vertical = 10.dp)) {
+                                    Text(label, color = Color.White)
+                                }
+                            }
+                            Text("音轨选择", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                         }
                         if (available.isEmpty()) Text("当前媒体没有可用轨道", color = PlayerMuted)
                         available.forEach { track ->
