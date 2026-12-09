@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.pow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -713,7 +714,7 @@ fun PlayerScreen(
                             activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         }
                         MoreRow("切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
-                        MoreRow("画面缩放", if (videoZoom == 0f) "默认" else "%.2f×".format(kotlin.math.pow(2f, videoZoom))) {
+                        MoreRow("画面缩放", if (videoZoom == 0f) "默认" else "%.2f×".format(2f.pow(videoZoom))) {
                             moreSub = if (moreSub == "画面缩放") null else "画面缩放"
                         }
                         if (moreSub == "画面缩放") {
