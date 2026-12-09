@@ -486,7 +486,12 @@ private fun MyPlayerApp(initialUri: String?) {
                         modifier = Modifier.padding(padding),
                         onBack = { settingsPage = "main" },
                         onOpenFolders = { settingsPage = "folders" },
+                        onOpenSubtitleFolders = { settingsPage = "subtitle_folders" },
                         onRescan = { refreshLibrary() }
+                    )
+                    "subtitle_folders" -> SubtitleFoldersPage(
+                        modifier = Modifier.padding(padding),
+                        onBack = { settingsPage = "list" }
                     )
                     "folders" -> FolderPickerPage(
                         modifier = Modifier.padding(padding),
@@ -1915,9 +1920,12 @@ private fun ListValueRow(title: String, subtitle: String, value: String, onClick
 
 // 列表设置（设置 → 列表）：外观与扫描，参照用户截屏；悬浮按钮/标记/扩展名/隐藏文件已按用户要求去掉
 @Composable
-private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, onOpenFolders: () -> Unit, onRescan: () -> Unit = {}) {
+private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, onOpenFolders: () -> Unit, onOpenSubtitleFolders: () -> Unit = {}, onRescan: () -> Unit = {}) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("list_settings", android.content.Context.MODE_PRIVATE) }
+    val subtitlePrefs = remember { context.getSharedPreferences("subtitle_folders", android.content.Context.MODE_PRIVATE) }
+    var subtitleFolderCount by remember { mutableStateOf(subtitlePrefs.getStringSet("folders", emptySet())?.size ?: 0) }
+    var autoLoadSubtitle by remember { mutableStateOf(subtitlePrefs.getBoolean("auto_load", true)) }
     var scrollToLast by remember { mutableStateOf(prefs.getBoolean("scroll_to_last_played", false)) }
     var thumbnailSelect by remember { mutableStateOf(prefs.getBoolean("thumbnail_select", false)) }
     var showHistory by remember { mutableStateOf(prefs.getBoolean("show_local_history", true)) }
@@ -1939,6 +1947,10 @@ private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, 
         Text("扫描", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         ListValueRow("文件夹", "选择媒体库中包括的文件夹", "") { onOpenFolders() }
         ListToggleRow("识别 .nomedia", "若文件夹或其上级文件夹中存在\".nomedia\"文件，则从视频列表排除此文件夹中任何媒体文件", respectNomedia) { respectNomedia = it; prefs.edit().putBoolean("respect_nomedia", it).apply(); onRescan() }
+        Spacer(Modifier.height(22.dp))
+        Text("字幕", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        ListValueRow("字幕文件夹", "播放器选字幕与自动加载同名字幕时查找的文件夹", if (subtitleFolderCount == 0) "未设置" else "${subtitleFolderCount}个") { onOpenSubtitleFolders() }
+        ListToggleRow("同名字幕自动加载", "播放视频时自动加载与视频同名的字幕。", autoLoadSubtitle) { autoLoadSubtitle = it; subtitlePrefs.edit().putBoolean("auto_load", it).apply() }
     }
     if (showNewDialog) {
         AlertDialog(onDismissRequest = { showNewDialog = false }, title = { Text("\"NEW\"标签显示时长") },
@@ -2016,6 +2028,64 @@ private fun FolderPickerPage(
     }
 }
 
+// 字幕文件夹（设置 → 列表 → 字幕文件夹）：添加后播放器内选字幕与同名自动加载都从这里找；每个文件夹只需授权一次
+@Composable
+private fun SubtitleFoldersPage(modifier: Modifier = Modifier, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var folders by remember { mutableStateOf(readSubtitleFolderUris(context)) }
+    var message by remember { mutableStateOf("") }
+    // 授权还在不在：丢了的标出来，重新添加即可
+    val granted = remember { context.contentResolver.persistedUriPermissions.map { it.uri.toString() }.toSet() }
+    val subtitleFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        treeUri?.let {
+            val err = addSubtitleFolder(context, it)
+            if (err == null) { folders = readSubtitleFolderUris(context); message = "" }
+            else message = err
+        }
+    }
+    Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("←", color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
+            Text("字幕文件夹", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("播放器里选字幕、同名自动加载，都从这里找。每个文件夹只需授权一次。", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+        if (message.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(message, color = Color(0xFFFF8A80), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        if (folders.isEmpty()) {
+            Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text("还没有字幕文件夹", color = Color.White, fontSize = 18.sp)
+                Text("点下面的添加，选一次文件夹就行。", color = Muted, fontSize = 12.sp)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                items(folders, key = { it }) { uriStr ->
+                    val label = subtitleFolderLabel(android.net.Uri.parse(uriStr))
+                    val ok = uriStr in granted
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!ok) Text("授权已失效，重新添加即可", color = Color(0xFFFF8A80), fontSize = 11.sp)
+                        }
+                        Text("移除", color = Accent, fontSize = 14.sp, modifier = Modifier.clickable {
+                            removeSubtitleFolders(context, setOf(uriStr))
+                            folders = readSubtitleFolderUris(context)
+                        }.padding(8.dp))
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Text("添加", color = Accent, fontSize = 15.sp, modifier = Modifier.clickable { subtitleFolderPicker.launch(null) }.padding(10.dp))
+        }
+    }
+}
+
 // 列表设置 → 识别 .nomedia：文件夹本身或任一上级文件夹里有 .nomedia 文件即排除
 private fun folderHasNomedia(folder: String): Boolean {
     val root = android.os.Environment.getExternalStorageDirectory().path
@@ -2031,6 +2101,52 @@ private fun folderHasNomedia(folder: String): Boolean {
 private fun folderDisplayPath(folder: String): String {
     val root = android.os.Environment.getExternalStorageDirectory().path
     return if (folder == "设备媒体" || folder.isBlank()) root else "$root/$folder"
+}
+
+// 字幕文件夹（设置 > 列表 > 字幕文件夹）：播放器内选字幕与同名自动加载都从这里找；
+// 存的是 SAF 文件夹授权的 tree URI（PlayerScreen 也读同一份偏好），文件夹本身不挪地方
+private const val SUBTITLE_FOLDERS_PREFS = "subtitle_folders"
+
+fun readSubtitleFolderUris(context: android.content.Context): List<String> {
+    return context.getSharedPreferences(SUBTITLE_FOLDERS_PREFS, android.content.Context.MODE_PRIVATE)
+        .getStringSet("folders", emptySet())?.toList()?.sorted() ?: emptyList()
+}
+
+fun readSubtitleAutoLoad(context: android.content.Context): Boolean {
+    return context.getSharedPreferences(SUBTITLE_FOLDERS_PREFS, android.content.Context.MODE_PRIVATE)
+        .getBoolean("auto_load", true)
+}
+
+// 添加一个字幕文件夹：只认内置存储的子文件夹；返回 null 表示成功，否则返回要显示的错误
+fun addSubtitleFolder(context: android.content.Context, treeUri: android.net.Uri): String? {
+    val docId = runCatching { android.provider.DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return "无法读取文件夹"
+    if (!docId.startsWith("primary:")) return "暂只支持内置存储文件夹"
+    val relative = docId.removePrefix("primary:").trimEnd('/')
+    if (relative.isEmpty()) return "请选择一个子文件夹"
+    runCatching { context.contentResolver.takePersistableUriPermission(treeUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { return "授权保存失败，请重试" }
+    val prefs = context.getSharedPreferences(SUBTITLE_FOLDERS_PREFS, android.content.Context.MODE_PRIVATE)
+    val set = prefs.getStringSet("folders", emptySet())?.toMutableSet() ?: mutableSetOf()
+    set += treeUri.toString()
+    prefs.edit().putStringSet("folders", set).apply()
+    return null
+}
+
+fun removeSubtitleFolders(context: android.content.Context, uris: Set<String>) {
+    val prefs = context.getSharedPreferences(SUBTITLE_FOLDERS_PREFS, android.content.Context.MODE_PRIVATE)
+    val set = prefs.getStringSet("folders", emptySet())?.toMutableSet() ?: mutableSetOf()
+    set -= uris
+    prefs.edit().putStringSet("folders", set).apply()
+    uris.forEach { uriStr ->
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(uriStr), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+}
+
+// 字幕文件夹在列表里显示的相对路径（tree URI 里取 primary: 后面的部分）
+fun subtitleFolderLabel(treeUri: android.net.Uri): String {
+    val docId = runCatching { android.provider.DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return treeUri.toString()
+    return docId.removePrefix("primary:").trimEnd('/').ifBlank { "/" }
 }
 
 // “NEW”标签：文件修改时间在设定天数以内（0 = 关闭）
