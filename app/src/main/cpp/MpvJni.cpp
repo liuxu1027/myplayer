@@ -125,15 +125,25 @@ static void eventLoop(mpv_handle *handle) {
 // Caller must hold g_mutex. Stops the event loop, destroys the mpv handle
 // and drops all global refs. Safe to call when nothing was created yet.
 // The event thread never takes g_mutex, so joining it here cannot deadlock.
+// Order matters: wake the event thread out of mpv_wait_event and join it
+// BEFORE destroying the handle. Destroying first aborts: the thread is
+// parked in pthread_cond_timedwait inside mpv_wait_event and re-locks a
+// mutex mpv already destroyed (FORTIFY "pthread_mutex_lock called on a
+// destroyed mutex"; 6 identical crashes 2026-12-08/09, incl. v0.1.2).
 static void destroyMpvLocked(JNIEnv *env) {
     g_eventLoopRunning.store(false);
     if (g_mpv) {
-        // Wakes mpv_wait_event with MPV_EVENT_SHUTDOWN so the event
-        // thread exits promptly.
+        // mpv_wakeup is thread-safe and makes the blocked mpv_wait_event
+        // return at once; the loop then sees g_eventLoopRunning == false
+        // and exits. If the thread has not entered the wait yet, the
+        // 1.0 s wait timeout bounds the join below.
+        mpv_wakeup(g_mpv);
+    }
+    if (g_eventThread.joinable()) g_eventThread.join();
+    if (g_mpv) {
         mpv_terminate_destroy(g_mpv);
         g_mpv = nullptr;
     }
-    if (g_eventThread.joinable()) g_eventThread.join();
     if (g_surface) {
         env->DeleteGlobalRef(g_surface);
         g_surface = nullptr;
