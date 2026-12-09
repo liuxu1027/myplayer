@@ -15,7 +15,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.pow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -60,6 +59,7 @@ fun PlayerScreen(
     onSelectMedia: (String) -> Unit = {},
     resumePositionMs: Long = 0L,
     onVideoAspectChanged: (android.util.Rational) -> Unit = {},
+    onBackgroundAudioChanged: (Boolean) -> Unit = {},
     pipAspectRatio: android.util.Rational = android.util.Rational(16, 9)
 ) {
     val context = LocalContext.current
@@ -359,7 +359,7 @@ fun PlayerScreen(
             player.setProperty("loop-file", "no")
             player.setProperty("vid", "auto")
         }
-        onDispose { saveHistory(); player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        onDispose { onBackgroundAudioChanged(false); saveHistory(); player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
     LaunchedEffect(ready, surfaceReady, uri) {
@@ -458,6 +458,7 @@ fun PlayerScreen(
 
     // 切歌回到适应比例（新视频的 keepaspect/override 由初始化恢复默认）
     LaunchedEffect(uri) { aspectMode = 0 }
+    LaunchedEffect(backgroundAudio) { onBackgroundAudioChanged(backgroundAudio) }
 
     // 手势层挂在最外层全屏容器上（原来挂在视频 Surface 上，黑边区域收不到手势）。
     // 两个 pointerInput 的顺序有讲究：拖拽在链上位于点按内侧，主流程（Main）先跑到拖拽，
@@ -567,15 +568,19 @@ fun PlayerScreen(
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
         val fittedWidth = if (containerAspect > videoAspect) maxHeight * videoAspect else maxWidth
         val fittedHeight = if (containerAspect > videoAspect) maxHeight else maxWidth / videoAspect
-        // Round-2 画面比例循环：0=适应（黑边），1=拉伸填满，2=裁剪填满（超出的部分由外层 clipToBounds 裁掉）
+        // Round-2 画面比例循环：0=适应（黑边），1=拉伸填满，2=裁剪填满（超出的部分由外层 clipToBounds 裁掉），3=100% 原分辨率（视频像素 1:1，超出的部分裁掉）
+        val nativeWidthDp = if (videoWidth > 0) (videoWidth / density.density).dp else fittedWidth
+        val nativeHeightDp = if (videoHeight > 0) (videoHeight / density.density).dp else fittedHeight
         val videoBoxWidth = when (aspectMode) {
             1 -> maxWidth
             2 -> if (containerAspect > videoAspect) maxWidth else maxHeight * videoAspect
+            3 -> nativeWidthDp
             else -> fittedWidth
         }
         val videoBoxHeight = when (aspectMode) {
             1 -> maxHeight
             2 -> if (containerAspect > videoAspect) maxWidth / videoAspect else maxHeight
+            3 -> nativeHeightDp
             else -> fittedHeight
         }
         key(uri) { AndroidView(
@@ -668,8 +673,77 @@ fun PlayerScreen(
                     FloatingPlayerButton("▤", "字幕") { subtitleSettingsVisible = true; controlsVisible = true }
                 }
 
-                // Round-2 更多：点 › 就地展开（不弹新窗口），每行带当前状态；子项（定时/画面缩放）在面板内再展开
+                // Round-2 更多：点 › 就地展开（不弹新窗口），每行带当前状态；子项（定时）在面板内再展开；画面缩放已去掉，大小用双指缩放
+                // 竖屏保持小窗；横屏改成 MX 式一排，贴在时间线上方，不盖进度条
                 if (moreExpanded) {
+                    if (landscape) {
+                        Column(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                .padding(start = 12.dp, end = 140.dp, bottom = 132.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.Black.copy(alpha = .78f))
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            val stripScroll = rememberScrollState()
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(stripScroll),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                when (moreSub) {
+                                    "定时" -> {
+                                        MoreChip("‹ 返回", "") { moreSub = null }
+                                        listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
+                                            MoreChip("$mins 分钟后停止", "") {
+                                                timerMinutes = mins; timerActive = true
+                                                timerEndMs = System.currentTimeMillis() + mins * 60_000L
+                                                timerRemainingSec = mins * 60
+                                                moreSub = null
+                                            }
+                                        }
+                                        MoreChip("取消定时", "") {
+                                            timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0; moreSub = null
+                                        }
+                                    }
+                                    else -> {
+                                        MoreChip("循环", if (loopEnabled) "开" else "关") {
+                                            loopEnabled = !loopEnabled
+                                            player.setProperty("loop-file", if (loopEnabled) "inf" else "no")
+                                        }
+                                        MoreChip("定时", if (timerActive) "还剩 ${timerRemainingSec / 60} 分钟" else "未设置") {
+                                            moreSub = if (moreSub == "定时") null else "定时"
+                                        }
+                                        MoreChip("AB重复", if (abEnd >= 0f) "已启用" else if (abStart >= 0f) "A 点已设" else "未设置") {
+                                            when {
+                                                abEnd >= 0f -> {
+                                                    abStart = -1f; abEnd = -1f
+                                                    player.setProperty("ab-loop-a", "no")
+                                                    player.setProperty("ab-loop-b", "no")
+                                                    gestureHint = "AB循环已取消"
+                                                }
+                                                abStart >= 0f -> {
+                                                    abEnd = position.coerceAtLeast(abStart + 0.5f)
+                                                    player.setProperty("ab-loop-a", abStart.toString())
+                                                    player.setProperty("ab-loop-b", abEnd.toString())
+                                                    gestureHint = "AB循环已启用"
+                                                }
+                                                else -> { abStart = position; gestureHint = "A点已设" }
+                                            }
+                                        }
+                                        MoreChip("截屏", "") { takeScreenshot() }
+                                        MoreChip("后台播放", if (backgroundAudio) "开" else "关") {
+                                            backgroundAudio = !backgroundAudio
+                                            player.setProperty("vid", if (backgroundAudio) "no" else "auto")
+                                        }
+                                        MoreChip("旋转屏幕", if (landscape) "横屏" else "竖屏") {
+                                            landscape = !landscape
+                                            activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                        }
+                                        MoreChip("切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     Column(
                         Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 150.dp)
                             .widthIn(max = 300.dp)
@@ -698,10 +772,20 @@ fun PlayerScreen(
                             }
                         }
                         MoreRow("AB重复", if (abEnd >= 0f) "已启用" else if (abStart >= 0f) "A 点已设" else "未设置") {
-                            if (abStart < 0f || abEnd >= 0f) { abStart = position; abEnd = -1f } else {
-                                abEnd = position.coerceAtLeast(abStart + 0.5f)
-                                player.setProperty("ab-loop-a", abStart.toString())
-                                player.setProperty("ab-loop-b", abEnd.toString())
+                            when {
+                                abEnd >= 0f -> {
+                                    abStart = -1f; abEnd = -1f
+                                    player.setProperty("ab-loop-a", "no")
+                                    player.setProperty("ab-loop-b", "no")
+                                    gestureHint = "AB循环已取消"
+                                }
+                                abStart >= 0f -> {
+                                    abEnd = position.coerceAtLeast(abStart + 0.5f)
+                                    player.setProperty("ab-loop-a", abStart.toString())
+                                    player.setProperty("ab-loop-b", abEnd.toString())
+                                    gestureHint = "AB循环已启用"
+                                }
+                                else -> { abStart = position; gestureHint = "A点已设" }
                             }
                         }
                         MoreRow("截屏", "存到 Pictures/Screenshots") { takeScreenshot() }
@@ -714,18 +798,7 @@ fun PlayerScreen(
                             activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         }
                         MoreRow("切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
-                        MoreRow("画面缩放", if (videoZoom == 0f) "默认" else "%.2f×".format(2f.pow(videoZoom))) {
-                            moreSub = if (moreSub == "画面缩放") null else "画面缩放"
-                        }
-                        if (moreSub == "画面缩放") {
-                            listOf("放大 1.25×" to "0.3219", "放大 1.5×" to "0.585", "放大 2×" to "1.0", "缩小 0.75×" to "-0.415", "恢复默认缩放" to "0").forEach { option ->
-                                MoreRow("　${option.first}", "") {
-                                    player.setProperty("video-zoom", option.second)
-                                    videoZoom = option.second.toFloatOrNull() ?: 0f
-                                    moreSub = null
-                                }
-                            }
-                        }
+                    }
                     }
                 }
 
@@ -794,14 +867,22 @@ fun PlayerScreen(
                         .padding(horizontal = 7.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FloatingPlayerButton(listOf("适应", "拉伸", "裁剪")[aspectMode], "画面比例") {
-                        aspectMode = (aspectMode + 1) % 3
+                    FloatingPlayerButton(listOf("适应", "拉伸", "裁剪", "100%")[aspectMode], "画面比例") {
+                        aspectMode = (aspectMode + 1) % 4
                         when (aspectMode) {
                             1 -> { player.setProperty("keepaspect", "no"); player.setProperty("video-aspect-override", "no") }
                             2 -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", String.format(java.util.Locale.US, "%.4f", containerAspect)) }
+                            3 -> {
+                                val w = player.numericProperty("width")
+                                val h = player.numericProperty("height")
+                                if (w > 0.0) videoWidth = w.toInt()
+                                if (h > 0.0) videoHeight = h.toInt()
+                                player.setProperty("video-zoom", "0"); videoZoom = 0f
+                                player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", "no")
+                            }
                             else -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", playerPrefs.getString("video-aspect-override", "no") ?: "no") }
                         }
-                        gestureHint = "画面比例：${listOf("适应", "拉伸", "裁剪")[aspectMode]}"
+                        gestureHint = "画面比例：${listOf("适应", "拉伸", "裁剪", "100%")[aspectMode]}"
                     }
                     FloatingPlayerButton("▣", "画中画") { if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build()) } }
                 }
@@ -1000,6 +1081,21 @@ private fun MoreRow(label: String, state: String, onClick: () -> Unit) {
     ) {
         Text(label, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
         if (state.isNotBlank()) Text(state, color = PlayerAccent, fontSize = 12.sp)
+    }
+}
+
+// 横屏一排用的小芯片：标签在上、状态在下，点开子项时整排换成子项（首个为 ‹ 返回）
+@Composable
+private fun MoreChip(label: String, state: String, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = .08f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, color = Color.White, fontSize = 13.sp, maxLines = 1)
+        if (state.isNotBlank()) Text(state, color = PlayerAccent, fontSize = 11.sp, maxLines = 1)
     }
 }
 
