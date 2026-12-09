@@ -64,6 +64,8 @@ private fun classifyMedia(item: LibraryMedia): String {
 class MainActivity : ComponentActivity() {
     var playerActive by mutableStateOf(false)
     var pipMode by mutableStateOf(false)
+    // 后台播放开着时按 Home 不进画中画，只让音频在后台继续（PlayerScreen 经 onBackgroundAudioChanged 上报）
+    var backgroundAudioActive by mutableStateOf(false)
     var pendingPlayUri by mutableStateOf<String?>(null)
     var pipAspectRatio by mutableStateOf(android.util.Rational(16, 9))
 
@@ -80,7 +82,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (playerActive && android.os.Build.VERSION.SDK_INT >= 26) {
+        if (playerActive && !backgroundAudioActive && android.os.Build.VERSION.SDK_INT >= 26) {
             val params = android.app.PictureInPictureParams.Builder()
                 .setAspectRatio(pipAspectRatio)
                 .build()
@@ -334,7 +336,7 @@ private fun MyPlayerApp(initialUri: String?) {
     val openVideoPicker = { filePicker.launch(arrayOf("video/*", "audio/*")) }
 
     if (currentUri != null) {
-        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9))
+        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, onBackgroundAudioChanged = { enabled -> (context as? MainActivity)?.let { act -> act.backgroundAudioActive = enabled } }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9))
     } else {
         Scaffold(
             containerColor = Bg,
@@ -916,10 +918,17 @@ private fun FileSection(
     val visibleCount = remember(grouped) { grouped.values.sumOf { it.size } }
     // Round-2：记住列表位置（滚动索引+偏移持久化，返回时恢复；索引按当前总行数夹紧）
     val totalRows = grouped.size + visibleCount
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = excludedPrefs.getInt("file_scroll_index", 0).coerceIn(0, maxOf(0, totalRows - 1)),
-        initialFirstVisibleItemScrollOffset = excludedPrefs.getInt("file_scroll_offset", 0)
-    )
+    val listState = rememberLazyListState()
+    // 位置恢复：列表有内容后再跳一次（只一次），比创建时取初值可靠——创建时媒体可能还没加载完，总行数是 0 会把索引夹成 0，位置就丢了
+    var scrollRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(totalRows) {
+        if (!scrollRestored && totalRows > 0) {
+            val idx = excludedPrefs.getInt("file_scroll_index", 0).coerceIn(0, maxOf(0, totalRows - 1))
+            val off = excludedPrefs.getInt("file_scroll_offset", 0)
+            if (idx > 0 || off > 0) listState.scrollToItem(idx, off)
+            scrollRestored = true
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             excludedPrefs.edit()
@@ -1121,6 +1130,26 @@ private fun CategoryScreen(
             }
         }
     }
+    // 分类页也记位置（按分类分开存；网格模式一行 3 个，行数要折算）
+    val catListState = rememberLazyListState()
+    var catRestoredFor by remember { mutableStateOf<String?>(null) }
+    val catRows = if (viewMode == "网格") (items.size + 2) / 3 else items.size
+    LaunchedEffect(catRows, filter) {
+        if (catRestoredFor != filter && catRows > 0) {
+            val idx = libraryPrefs.getInt("cat_scroll_index_$filter", 0).coerceIn(0, maxOf(0, catRows - 1))
+            val off = libraryPrefs.getInt("cat_scroll_offset_$filter", 0)
+            if (idx > 0 || off > 0) catListState.scrollToItem(idx, off)
+            catRestoredFor = filter
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            libraryPrefs.edit()
+                .putInt("cat_scroll_index_$filter", catListState.firstVisibleItemIndex)
+                .putInt("cat_scroll_offset_$filter", catListState.firstVisibleItemScrollOffset)
+                .apply()
+        }
+    }
     Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -1156,7 +1185,7 @@ private fun CategoryScreen(
                 if (selectedUris.isNotEmpty()) toggleSelect(item) else onPlay(item.uri)
             }
             val itemLongClick = { item: LibraryMedia -> selectedUris = selectedUris + item.uri }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+            LazyColumn(state = catListState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
                 when (viewMode) {
                     "网格" -> {
                         items(items.chunked(3), key = { row -> row.joinToString("|") { it.uri } }) { row ->
