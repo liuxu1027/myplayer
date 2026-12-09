@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,9 +152,12 @@ private fun MyPlayerApp(initialUri: String?) {
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
     var resumePositionMs by remember { mutableLongStateOf(0L) }
-    fun playUri(uri: String, positionMs: Long = 0L) {
+    // 当前播放队列：默认（null）是 library 里的视频（已滤掉隐藏空间）；从隐藏空间播放时传入私密视频列表，下一曲不出隐藏空间
+    var currentQueue by remember { mutableStateOf<List<String>?>(null) }
+    fun playUri(uri: String, positionMs: Long = 0L, queue: List<String>? = null) {
         resumePositionMs = positionMs
         currentUri = uri
+        currentQueue = queue
     }
     val activity = context as? MainActivity
     LaunchedEffect(activity?.pendingPlayUri) {
@@ -168,12 +173,20 @@ private fun MyPlayerApp(initialUri: String?) {
     val libraryPrefs = remember { context.getSharedPreferences("media_library", android.content.Context.MODE_PRIVATE) }
     var allLibrary by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var hiddenFolders by remember { mutableStateOf(libraryPrefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()) }
+    // 隐藏空间：私密视频的 uri 集合（private_space 偏好）；移入后从 library 里滤掉，只在隐藏空间页可见
+    val privatePrefs = remember { context.getSharedPreferences("private_space", android.content.Context.MODE_PRIVATE) }
+    var privateUris by remember { mutableStateOf(privatePrefs.getStringSet("hidden_uris", emptySet())?.toSet() ?: emptySet()) }
     var removedFolders by remember { mutableStateOf(libraryPrefs.getStringSet("removed_folders", emptySet())?.toSet() ?: emptySet()) }
     var addedFolders by remember { mutableStateOf(libraryPrefs.getStringSet("added_folders", emptySet())?.toSet() ?: emptySet()) }
     var nomediaFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var settingsPage by remember { mutableStateOf("main") }
     fun applyLibraryFilter() {
-        library = allLibrary.filter { item -> item.folder !in hiddenFolders && item.folder !in removedFolders && item.folder !in nomediaFolders }
+        library = allLibrary.filter { item -> item.folder !in hiddenFolders && item.folder !in removedFolders && item.folder !in nomediaFolders && item.uri !in privateUris }
+    }
+    fun setPrivate(uris: List<String>, hidden: Boolean) {
+        privateUris = if (hidden) privateUris + uris else privateUris - uris.toSet()
+        privatePrefs.edit().putStringSet("hidden_uris", privateUris).apply()
+        applyLibraryFilter()
     }
     fun setFolderHidden(folder: String, hidden: Boolean) {
         hiddenFolders = if (hidden) hiddenFolders + folder else hiddenFolders - folder
@@ -396,7 +409,7 @@ private fun MyPlayerApp(initialUri: String?) {
     }
 
     if (currentUri != null) {
-        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, onBackgroundAudioChanged = { enabled -> (context as? MainActivity)?.let { act -> act.backgroundAudioActive = enabled } }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9))
+        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = currentQueue ?: library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it, 0L, currentQueue) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, onBackgroundAudioChanged = { enabled -> (context as? MainActivity)?.let { act -> act.backgroundAudioActive = enabled } }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9))
     } else {
         Scaffold(
             containerColor = Bg,
@@ -428,6 +441,7 @@ private fun MyPlayerApp(initialUri: String?) {
                 }
             }
         ) { padding ->
+            val privateMedia = allLibrary.filter { it.uri in privateUris }
             when (selectedTab) {
                 "首页" -> HomeScreen(
                     modifier = Modifier.padding(padding),
@@ -437,19 +451,30 @@ private fun MyPlayerApp(initialUri: String?) {
                     onPlayHistory = { uri, positionMs -> playUri(uri, positionMs) },
                     onOpenSetting = openSetting,
                     library = library,
+                    privateUris = privateUris,
+                    onOpenPrivateSpace = { selectedTab = "隐藏空间" },
+                    onHideMedia = { setPrivate(it, true) },
                     requestDelete = { requestDelete(it) },
                     requestRename = { item, name -> requestRename(item, name) }
                 )
                 "空间" -> CategoryScreen(
                     modifier = Modifier.padding(padding), media = library, filter = requestedMediaFilter,
                     onPlay = { playUri(it) }, onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
-                    requestDelete = { requestDelete(it) }, requestRename = { item, name -> requestRename(item, name) }
+                    requestDelete = { requestDelete(it) }, requestRename = { item, name -> requestRename(item, name) },
+                    onHideMedia = { setPrivate(it, true) }
+                )
+                "隐藏空间" -> PrivateSpaceScreen(
+                    modifier = Modifier.padding(padding), media = privateMedia,
+                    onPlay = { playUri(it, 0L, privateMedia.filter { item -> item.mime.startsWith("video/") }.map { it.uri }) },
+                    onUnhide = { setPrivate(it, false) },
+                    requestDelete = { requestDelete(it) }
                 )
                 "文件" -> FileSection(
                     modifier = Modifier.padding(padding), media = library, status = scanMessage,
                     onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
                     onPick = openVideoPicker, onPlay = { playUri(it) }, initialFilter = "全部",
                     requestDelete = { requestDelete(it) }, requestRename = { item, name -> requestRename(item, name) },
+                    onHideMedia = { setPrivate(it, true) },
                     hiddenFolders = hiddenFolders, onExcludeFolder = { folder -> setFolderHidden(folder, true) }
                 )
                 "网络" -> NetworkScreen(
@@ -486,6 +511,9 @@ private fun MyPlayerApp(initialUri: String?) {
                     onPlayHistory = { uri, positionMs -> playUri(uri, positionMs) },
                     onOpenSetting = openSetting,
                     library = library,
+                    privateUris = privateUris,
+                    onOpenPrivateSpace = { selectedTab = "隐藏空间" },
+                    onHideMedia = { setPrivate(it, true) },
                     requestDelete = { requestDelete(it) },
                     requestRename = { item, name -> requestRename(item, name) }
                 )
@@ -677,6 +705,9 @@ private fun HomeScreen(
     onPlayHistory: (String, Long) -> Unit = { _, _ -> },
     onOpenSetting: (String) -> Unit = {},
     library: List<LibraryMedia> = emptyList(),
+    privateUris: Set<String> = emptySet(),
+    onOpenPrivateSpace: () -> Unit = {},
+    onHideMedia: (List<String>) -> Unit = {},
     requestDelete: (List<String>) -> Unit = {},
     requestRename: (LibraryMedia, String) -> Unit = { _, _ -> }
 ) {
@@ -700,8 +731,10 @@ private fun HomeScreen(
     var spaceName by remember { mutableStateOf("") }
     var history by remember { mutableStateOf(readPlaybackHistory(recentPrefs.getString("items", "[]"))) }
     // 继续播放：优先用单条最近记录（播放中每 5 秒更新，最及时）；没有时用播放记录里的最新一条
-    val lastPlayed: Triple<String, String, Float>? = if (recentUri != null) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.firstOrNull()
+    // 隐藏空间的影片不出现在首页：最近播放是私密影片时，顺延到最新一条非私密记录
+    val lastPlayed: Triple<String, String, Float>? = if (recentUri != null && recentUri !in privateUris) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.filter { it.first !in privateUris }.firstOrNull()
     var showHistory by remember { mutableStateOf(false) }
+    var showHiddenMenu by remember { mutableStateOf(false) }
     // Round-2：分类长按菜单（重命名/删除）、海报封面轮换、单个媒体的长按操作
     var spaceAction by remember { mutableStateOf<String?>(null) }
     var renameSpace by remember { mutableStateOf<String?>(null) }
@@ -731,6 +764,7 @@ private fun HomeScreen(
                 painter = painterResource(id = R.drawable.ic_launcher_vector),
                 contentDescription = "MyPlayer",
                 modifier = Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
+                    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { showHiddenMenu = true }) }
             )
         }
 
@@ -835,7 +869,7 @@ private fun HomeScreen(
         AlertDialog(onDismissRequest = { showHistory = false }, title = { Text("播放记录") },
             text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 if (history.isEmpty()) Text("还没有播放记录", color = Muted)
-                history.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                history.filter { it.first !in privateUris }.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).combinedClickable(
                         onClick = { showHistory = false; onPlayHistory(item.first, (item.third * 1000).toLong()) },
                         onLongClick = { library.firstOrNull { it.uri == item.first }?.let { actionTarget = it } }
@@ -917,7 +951,23 @@ private fun HomeScreen(
             onRename = { requestRename(item, it) },
             onDelete = { requestDelete(listOf(item.uri)) },
             onMoveToCategory = { updateMediaCategory(context, item.uri, it, true) },
+            onHide = { onHideMedia(listOf(item.uri)) },
             onDismiss = { actionTarget = null }
+        )
+    }
+    // 隐藏菜单：双击首页右上角图标打开，入口只有隐藏空间
+    if (showHiddenMenu) {
+        AlertDialog(
+            onDismissRequest = { showHiddenMenu = false },
+            title = { Text("隐藏菜单") },
+            text = {
+                Column {
+                    Row(Modifier.fillMaxWidth().clickable { showHiddenMenu = false; onOpenPrivateSpace() }.padding(vertical = 12.dp)) { Text("隐藏空间", color = Color.White) }
+                    Text("双击首页右上角图标打开", color = Muted, fontSize = 11.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showHiddenMenu = false }) { Text("关闭") } },
+            containerColor = Panel
         )
     }
 }
@@ -968,7 +1018,8 @@ private fun FileSection(
     modifier: Modifier = Modifier, media: List<LibraryMedia>, status: String,
     onScan: () -> Unit, onPick: () -> Unit, onPlay: (String) -> Unit, initialFilter: String = "全部",
     requestDelete: (List<String>) -> Unit = {}, requestRename: (LibraryMedia, String) -> Unit = { _, _ -> },
-    hiddenFolders: Set<String> = emptySet(), onExcludeFolder: (String) -> Unit = {}
+    hiddenFolders: Set<String> = emptySet(), onExcludeFolder: (String) -> Unit = {},
+    onHideMedia: (List<String>) -> Unit = {}
 ) {
     var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
     val context = LocalContext.current
@@ -1088,6 +1139,7 @@ private fun FileSection(
                 count = selectedUris.size,
                 onRename = { renameTarget = media.firstOrNull { it.uri == selectedUris.first() } },
                 onMove = { showMoveDialog = true },
+                onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
                 onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
                 onClear = { selectedUris = emptySet() }
             )
@@ -1240,7 +1292,8 @@ private fun FileSection(
 private fun CategoryScreen(
     modifier: Modifier = Modifier, media: List<LibraryMedia>, filter: String,
     onPlay: (String) -> Unit, onScan: () -> Unit,
-    requestDelete: (List<String>) -> Unit = {}, requestRename: (LibraryMedia, String) -> Unit = { _, _ -> }
+    requestDelete: (List<String>) -> Unit = {}, requestRename: (LibraryMedia, String) -> Unit = { _, _ -> },
+    onHideMedia: (List<String>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val categoryPrefs = remember { context.getSharedPreferences("media_spaces", android.content.Context.MODE_PRIVATE) }
@@ -1307,6 +1360,7 @@ private fun CategoryScreen(
                 count = selectedUris.size,
                 onRename = { renameTarget = items.firstOrNull { it.uri == selectedUris.first() } },
                 onMove = { showMoveDialog = true },
+                onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
                 onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
                 onClear = { selectedUris = emptySet() }
             )
@@ -1476,6 +1530,69 @@ private fun updatePlaybackName(context: android.content.Context, uri: String, ne
     editor.apply()
 }
 
+// 隐藏空间页：只显示 privateUris 里的媒体；点播、长按多选可移出或删除
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PrivateSpaceScreen(
+    modifier: Modifier = Modifier, media: List<LibraryMedia>,
+    onPlay: (String) -> Unit,
+    onUnhide: (List<String>) -> Unit,
+    requestDelete: (List<String>) -> Unit = {}
+) {
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    BackHandler(enabled = selectedUris.isNotEmpty()) { selectedUris = emptySet() }
+    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("隐藏空间", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text("共 ${media.size} 个媒体 · 不会出现在首页、文件和分类里", color = Muted, fontSize = 11.sp)
+            }
+        }
+        if (selectedUris.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("已选 ${selectedUris.size} 项", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                Text("移出隐藏空间", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onUnhide(selectedUris.toList()); selectedUris = emptySet() }.padding(8.dp))
+                Text("删除", color = Color(0xFFFF7777), fontSize = 13.sp, modifier = Modifier.clickable { requestDelete(selectedUris.toList()); selectedUris = emptySet() }.padding(8.dp))
+                Text("✕", color = Muted, fontSize = 16.sp, modifier = Modifier.clickable { selectedUris = emptySet() }.padding(8.dp))
+            }
+        }
+        if (media.isEmpty()) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text("隐藏空间是空的", color = Color.White, fontSize = 18.sp)
+                Text("长按文件页或分类页里的媒体，选“隐藏”即可移入这里。", color = Muted, fontSize = 12.sp)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+                items(media, key = { it.uri }) { item ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                            .combinedClickable(
+                                onClick = { if (selectedUris.isNotEmpty()) selectedUris = if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri else onPlay(item.uri) },
+                                onLongClick = { selectedUris = selectedUris + item.uri }
+                            )
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VideoThumbnail(uri = item.uri, isVideo = item.mime.startsWith("video/"), modifier = Modifier.width(72.dp).height(54.dp).clip(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(formatMediaDuration(item.duration), color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
+    }
+}
+
 // Round-2：视频缩略图（系统 MediaStore 缩略图缓存）；音频显示 ♫ 占位
 @Composable
 private fun VideoThumbnail(uri: String, isVideo: Boolean, modifier: Modifier = Modifier) {
@@ -1546,6 +1663,7 @@ private fun MediaItemActionsDialog(
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
     onMoveToCategory: (String) -> Unit,
+    onHide: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var showRename by remember { mutableStateOf(false) }
@@ -1564,6 +1682,7 @@ private fun MediaItemActionsDialog(
                     Row(Modifier.fillMaxWidth().clickable { showRename = true }.padding(vertical = 12.dp)) { Text("改名", color = Color.White) }
                     Row(Modifier.fillMaxWidth().clickable { onDelete(); onDismiss() }.padding(vertical = 12.dp)) { Text("删除文件", color = Color(0xFFFF7777)) }
                     Row(Modifier.fillMaxWidth().clickable { showMove = true }.padding(vertical = 12.dp)) { Text("移入分类", color = Color.White) }
+                    if (onHide != null) Row(Modifier.fillMaxWidth().clickable { onHide(); onDismiss() }.padding(vertical = 12.dp)) { Text("移入隐藏空间", color = Color.White) }
                 }
             },
             confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
@@ -1580,6 +1699,7 @@ private fun SelectionBar(
     count: Int,
     onRename: () -> Unit,
     onMove: () -> Unit,
+    onHide: (() -> Unit)? = null,
     onDelete: () -> Unit,
     onClear: () -> Unit
 ) {
@@ -1590,6 +1710,7 @@ private fun SelectionBar(
         Text("已选 $count 项", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
         if (count == 1) Text("改名", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onRename() }.padding(8.dp))
         Text("移入分类", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onMove() }.padding(8.dp))
+        if (onHide != null) Text("隐藏", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onHide() }.padding(8.dp))
         Text("删除", color = Color(0xFFFF7777), fontSize = 13.sp, modifier = Modifier.clickable { onDelete() }.padding(8.dp))
         Text("✕", color = Muted, fontSize = 16.sp, modifier = Modifier.clickable { onClear() }.padding(8.dp))
     }
