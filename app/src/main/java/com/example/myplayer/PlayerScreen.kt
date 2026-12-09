@@ -66,6 +66,7 @@ fun PlayerScreen(
     pipAspectRatio: android.util.Rational = android.util.Rational(16, 9)
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val player = remember(uri) { MpvPlayer() }
     val activity = context as? android.app.Activity
     val view = LocalView.current
@@ -362,7 +363,12 @@ fun PlayerScreen(
             player.setProperty("loop-file", "no")
             player.setProperty("vid", "auto")
         }
-        onDispose { onBackgroundAudioChanged(false); saveHistory(); player.release(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        onDispose { onBackgroundAudioChanged(false); saveHistory(); player.release() }
+    }
+
+    // 切歌（uri 变化）不重置屏幕方向：只在彻底退出播放器时才恢复系统方向
+    DisposableEffect(Unit) {
+        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
     LaunchedEffect(ready, surfaceReady, uri) {
@@ -485,6 +491,11 @@ fun PlayerScreen(
                     // 本次手势归子控件，拖拽层不跟踪（否则拖进度条会同时触发手势快进/音量）。
                     // 空白区与黑边的 down 一定未被消费，判定逻辑与原来完全一致。
                     if (down.isConsumed) return@awaitEachGesture
+                    // 上下边缘留空：从顶部往下滑呼出状态栏、从底部往上滑呼出导航栏时，
+                    // 起点落在边缘条带里的拖拽不跟踪、不消费，交给系统处理，
+                    // 避免同时触发亮度/音量（竖滑）或快进（横滑）。
+                    val edgeMarginPx = with(density) { 48.dp.toPx() }
+                    if (down.position.y < edgeMarginPx || down.position.y > size.height - edgeMarginPx) return@awaitEachGesture
                     var last = down.position
                     var total = Offset.Zero
                     var mode = 0
