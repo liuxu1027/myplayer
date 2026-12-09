@@ -127,6 +127,26 @@ fun PlayerScreen(
     var subtitleBorder by remember { mutableFloatStateOf(playerPrefs.getString("sub-border-size", "2.0")?.toFloatOrNull() ?: 2f) }
     var subtitleBold by remember { mutableStateOf(playerPrefs.getString("sub-bold", "no") == "yes") }
     var subtitleColor by remember { mutableStateOf(playerPrefs.getString("sub-color", "#FFFFFF") ?: "#FFFFFF") }
+    // 画面设置：持久化偏好（player_settings），初始化时统一刷进 mpv；滑块拖动即实时生效
+    var pictureSettingsVisible by remember { mutableStateOf(false) }
+    var picBrightness by remember { mutableFloatStateOf(playerPrefs.getString("brightness", "0")?.toFloatOrNull() ?: 0f) }
+    var picContrast by remember { mutableFloatStateOf(playerPrefs.getString("contrast", "0")?.toFloatOrNull() ?: 0f) }
+    var picSaturation by remember { mutableFloatStateOf(playerPrefs.getString("saturation", "0")?.toFloatOrNull() ?: 0f) }
+    var picGamma by remember { mutableFloatStateOf(playerPrefs.getString("gamma", "0")?.toFloatOrNull() ?: 0f) }
+    var picHue by remember { mutableFloatStateOf(playerPrefs.getString("hue", "0")?.toFloatOrNull() ?: 0f) }
+    var picPanscan by remember { mutableFloatStateOf(playerPrefs.getString("panscan", "0")?.toFloatOrNull() ?: 0f) }
+    var videoRotate by remember { mutableIntStateOf(playerPrefs.getString("video-rotate", "0")?.toIntOrNull() ?: 0) }
+    var deinterlaceOn by remember { mutableStateOf(playerPrefs.getString("deinterlace", "no") == "yes") }
+    var debandOn by remember { mutableStateOf(playerPrefs.getString("deband", "no") == "yes") }
+    var sharpness by remember { mutableFloatStateOf(playerPrefs.getString("sharpness", "0")?.toFloatOrNull() ?: 0f) }
+    // 声音设置：同上持久化；音效走 af 滤镜链
+    var volumeBoost by remember { mutableFloatStateOf(playerPrefs.getString("volume-boost", "100")?.toFloatOrNull() ?: 100f) }
+    var audioDelay by remember { mutableFloatStateOf(playerPrefs.getString("audio-delay", "0")?.toFloatOrNull() ?: 0f) }
+    var dynaudnormOn by remember { mutableStateOf(playerPrefs.getString("dynaudnorm", "no") == "yes") }
+    var extrastereoOn by remember { mutableStateOf(playerPrefs.getString("extrastereo", "no") == "yes") }
+    var earwaxOn by remember { mutableStateOf(playerPrefs.getString("earwax", "no") == "yes") }
+    var bassGain by remember { mutableFloatStateOf(playerPrefs.getString("bass-gain", "0")?.toFloatOrNull() ?: 0f) }
+    var trebleGain by remember { mutableFloatStateOf(playerPrefs.getString("treble-gain", "0")?.toFloatOrNull() ?: 0f) }
     val scope = rememberCoroutineScope()
     var gestureHint by remember { mutableStateOf("") }
     // 切歌后清掉：外挂字幕名只属于当前视频
@@ -179,6 +199,26 @@ fun PlayerScreen(
     var gestureHintDurationMs by remember { mutableLongStateOf(850L) }
     var leftHanded by remember { mutableStateOf(false) }
     var backgroundAudio by remember(uri) { mutableStateOf(false) }
+    var flipH by remember(uri) { mutableStateOf(false) }
+    var flipV by remember(uri) { mutableStateOf(false) }
+    // 视频滤镜链：翻转 + 锐化拼在同一条 vf 里（vf 是一整条，单独写会互相覆盖；切歌时 remember(uri) 的翻转自动归零，锐化是持久偏好）
+    val applyVideoFilters = {
+        val parts = mutableListOf<String>()
+        if (flipH) parts += "hflip"
+        if (flipV) parts += "vflip"
+        if (sharpness > 0f) parts += "unsharp=5:5:${String.format(java.util.Locale.US, "%.2f", sharpness)}"
+        player.setProperty("vf", parts.joinToString(","))
+    }
+    // 音频滤镜链：动态均衡 / 立体声扩展 / 耳机串音 / 低音高音拼在同一条 af 里
+    val applyAudioFilters = {
+        val parts = mutableListOf<String>()
+        if (dynaudnormOn) parts += "dynaudnorm"
+        if (extrastereoOn) parts += "extrastereo"
+        if (earwaxOn) parts += "earwax"
+        if (bassGain != 0f) parts += "equalizer=f=100:width_type=o:width=2:g=${String.format(java.util.Locale.US, "%.1f", bassGain)}"
+        if (trebleGain != 0f) parts += "equalizer=f=10000:width_type=o:width=2:g=${String.format(java.util.Locale.US, "%.1f", trebleGain)}"
+        player.setProperty("af", parts.joinToString(","))
+    }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
     LaunchedEffect(gestureHint, seekPreview, gestureHintDurationMs) {
@@ -341,7 +381,19 @@ fun PlayerScreen(
             val effectiveHwdec = if (container == "mkv" || container == "webm") "no" else configuredHwdec
             player.setProperty("hwdec", effectiveHwdec)
             player.setProperty("keepaspect", "yes")
-            player.setProperty("panscan", "0")
+            player.setProperty("brightness", prefs.getString("brightness", "0") ?: "0")
+            player.setProperty("contrast", prefs.getString("contrast", "0") ?: "0")
+            player.setProperty("saturation", prefs.getString("saturation", "0") ?: "0")
+            player.setProperty("gamma", prefs.getString("gamma", "0") ?: "0")
+            player.setProperty("hue", prefs.getString("hue", "0") ?: "0")
+            player.setProperty("panscan", prefs.getString("panscan", "0") ?: "0")
+            player.setProperty("video-rotate", prefs.getString("video-rotate", "0") ?: "0")
+            player.setProperty("deinterlace", prefs.getString("deinterlace", "no") ?: "no")
+            player.setProperty("deband", prefs.getString("deband", "no") ?: "no")
+            // 音量增益走 mpv 音量（手势调的是系统音量，两者是乘积关系）：先把上限提到 200%，再按偏好设音量
+            player.setProperty("volume-max", "200")
+            player.setProperty("volume", prefs.getString("volume-boost", "100") ?: "100")
+            player.setProperty("audio-delay", prefs.getString("audio-delay", "0") ?: "0")
             player.setProperty("video-zoom", "0")
             player.setProperty("video-pan-x", "0")
             player.setProperty("video-pan-y", "0")
@@ -362,6 +414,9 @@ fun PlayerScreen(
             player.setProperty("ab-loop-b", "no")
             player.setProperty("loop-file", "no")
             player.setProperty("vid", "auto")
+            // 滤镜链按当前状态拼一遍（锐化/音效是持久偏好，切歌也要重新挂上；翻转是 remember(uri)，此时为关）
+            applyVideoFilters()
+            applyAudioFilters()
         }
         onDispose { onBackgroundAudioChanged(false); saveHistory(); player.release() }
     }
@@ -450,6 +505,14 @@ fun PlayerScreen(
         if (controlsVisible && playing && !infoPanelVisible && !moreExpanded) {
             delay(4500)
             controlsVisible = false
+        }
+    }
+    // 更多一排展开后 5 秒自动收回；点进定时子项后重新计时
+    LaunchedEffect(moreExpanded, moreSub) {
+        if (moreExpanded) {
+            delay(5000)
+            moreExpanded = false
+            moreSub = null
         }
     }
     // 更多面板展开时按返回先收起面板，不直接退出播放器
@@ -659,19 +722,78 @@ fun PlayerScreen(
         if (controlsVisible && !pipMode) {
             // Floating, glass-style controls inspired by the supplied reference.
             Box(Modifier.fillMaxSize()) {
-                // 左上按钮组：直接显示图标，不带半透明底框
+                // 左上：平时三颗按钮（倍速/旋转/更多）；点 › 就在同一排展开成一排图标+文字选项（横竖屏一样，像参考图那排），5 秒后自动收回
+                val topRowScroll = rememberScrollState()
                 Row(
-                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp),
+                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp).fillMaxWidth().horizontalScroll(topRowScroll),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    FloatingPlayerButton("${speedLabel.removeSuffix(".0")}×", "倍速") { activeTool = "倍速" }
-                    FloatingPlayerButton("▣", "截屏") { takeScreenshot() }
-                    FloatingPlayerButton("▱", "旋转") {
-                        landscape = !landscape
-                        activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    if (!moreExpanded) {
+                        FloatingPlayerButton("${speedLabel.removeSuffix(".0")}×", "倍速") { activeTool = "倍速" }
+                        FloatingPlayerButton("▱", "旋转") {
+                            landscape = !landscape
+                            activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
+                        FloatingPlayerButton("›", "更多") { moreExpanded = true }
+                    } else {
+                        TopRowItem("‹", "收起", "") { moreExpanded = false; moreSub = null }
+                        when (moreSub) {
+                            "定时" -> {
+                                TopRowItem("‹", "返回", "") { moreSub = null }
+                                listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
+                                    TopRowItem("◷", "$mins 分钟后停止", "") {
+                                        timerMinutes = mins; timerActive = true
+                                        timerEndMs = System.currentTimeMillis() + mins * 60_000L
+                                        timerRemainingSec = mins * 60
+                                        moreSub = null
+                                    }
+                                }
+                                TopRowItem("✕", "取消定时", "") {
+                                    timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0; moreSub = null
+                                }
+                            }
+                            else -> {
+                                TopRowItem("${speedLabel.removeSuffix(".0")}×", "速度", "") { activeTool = "倍速" }
+                                TopRowItem("↻", "循环", if (loopEnabled) "开" else "关") {
+                                    loopEnabled = !loopEnabled
+                                    player.setProperty("loop-file", if (loopEnabled) "inf" else "no")
+                                }
+                                TopRowItem("◷", "定时", if (timerActive) "还剩 ${timerRemainingSec / 60} 分钟" else "未设置") {
+                                    moreSub = if (moreSub == "定时") null else "定时"
+                                }
+                                TopRowItem("A⇄B", "AB重复", if (abEnd >= 0f) "已启用" else if (abStart >= 0f) "A 点已设" else "未设置") {
+                                    when {
+                                        abEnd >= 0f -> {
+                                            abStart = -1f; abEnd = -1f
+                                            player.setProperty("ab-loop-a", "no")
+                                            player.setProperty("ab-loop-b", "no")
+                                            gestureHint = "AB循环已取消"
+                                        }
+                                        abStart >= 0f -> {
+                                            abEnd = position.coerceAtLeast(abStart + 0.5f)
+                                            player.setProperty("ab-loop-a", abStart.toString())
+                                            player.setProperty("ab-loop-b", abEnd.toString())
+                                            gestureHint = "AB循环已启用"
+                                        }
+                                        else -> { abStart = position; gestureHint = "A点已设" }
+                                    }
+                                }
+                                TopRowItem("▣", "截屏", "") { takeScreenshot() }
+                                TopRowItem("♪", "后台播放", if (backgroundAudio) "开" else "关") {
+                                    backgroundAudio = !backgroundAudio
+                                    player.setProperty("vid", if (backgroundAudio) "no" else "auto")
+                                }
+                                TopRowItem("▱", "旋转屏幕", if (landscape) "横屏" else "竖屏") {
+                                    landscape = !landscape
+                                    activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                }
+                                TopRowItem("⇄", "切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
+                                TopRowItem("◁▷", "左右翻转", if (flipH) "开" else "关") { flipH = !flipH; applyVideoFilters() }
+                                TopRowItem("△▽", "上下翻转", if (flipV) "开" else "关") { flipV = !flipV; applyVideoFilters() }
+                            }
+                        }
                     }
-                    FloatingPlayerButton("›", "更多") { moreExpanded = !moreExpanded; if (!moreExpanded) moreSub = null }
                 }
 
                 Row(
@@ -680,138 +802,11 @@ fun PlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FloatingPlayerButton("ⓘ", "视频信息") { infoPanelVisible = !infoPanelVisible; controlsVisible = true }
-                    FloatingPlayerButton("♫", "音轨与声道") { activeTool = "音轨" }
+                    FloatingPlayerButton("◐", "画面") { pictureSettingsVisible = true; controlsVisible = true }
+                    FloatingPlayerButton("♫", "声音") { activeTool = "声音" }
                     FloatingPlayerButton("▤", "字幕") { subtitleSettingsVisible = true; controlsVisible = true }
                 }
 
-                // Round-2 更多：点 › 就地展开（不弹新窗口），每行带当前状态；子项（定时）在面板内再展开；画面缩放已去掉，大小用双指缩放
-                // 竖屏保持小窗；横屏改成 MX 式一排，贴在时间线上方，不盖进度条
-                if (moreExpanded) {
-                    if (landscape) {
-                        Column(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                .padding(start = 12.dp, end = 140.dp, bottom = 132.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color.Black.copy(alpha = .78f))
-                                .padding(horizontal = 8.dp, vertical = 8.dp)
-                        ) {
-                            val stripScroll = rememberScrollState()
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(stripScroll),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                when (moreSub) {
-                                    "定时" -> {
-                                        MoreChip("‹ 返回", "") { moreSub = null }
-                                        listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
-                                            MoreChip("$mins 分钟后停止", "") {
-                                                timerMinutes = mins; timerActive = true
-                                                timerEndMs = System.currentTimeMillis() + mins * 60_000L
-                                                timerRemainingSec = mins * 60
-                                                moreSub = null
-                                            }
-                                        }
-                                        MoreChip("取消定时", "") {
-                                            timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0; moreSub = null
-                                        }
-                                    }
-                                    else -> {
-                                        MoreChip("循环", if (loopEnabled) "开" else "关") {
-                                            loopEnabled = !loopEnabled
-                                            player.setProperty("loop-file", if (loopEnabled) "inf" else "no")
-                                        }
-                                        MoreChip("定时", if (timerActive) "还剩 ${timerRemainingSec / 60} 分钟" else "未设置") {
-                                            moreSub = if (moreSub == "定时") null else "定时"
-                                        }
-                                        MoreChip("AB重复", if (abEnd >= 0f) "已启用" else if (abStart >= 0f) "A 点已设" else "未设置") {
-                                            when {
-                                                abEnd >= 0f -> {
-                                                    abStart = -1f; abEnd = -1f
-                                                    player.setProperty("ab-loop-a", "no")
-                                                    player.setProperty("ab-loop-b", "no")
-                                                    gestureHint = "AB循环已取消"
-                                                }
-                                                abStart >= 0f -> {
-                                                    abEnd = position.coerceAtLeast(abStart + 0.5f)
-                                                    player.setProperty("ab-loop-a", abStart.toString())
-                                                    player.setProperty("ab-loop-b", abEnd.toString())
-                                                    gestureHint = "AB循环已启用"
-                                                }
-                                                else -> { abStart = position; gestureHint = "A点已设" }
-                                            }
-                                        }
-                                        MoreChip("截屏", "") { takeScreenshot() }
-                                        MoreChip("后台播放", if (backgroundAudio) "开" else "关") {
-                                            backgroundAudio = !backgroundAudio
-                                            player.setProperty("vid", if (backgroundAudio) "no" else "auto")
-                                        }
-                                        MoreChip("旋转屏幕", if (landscape) "横屏" else "竖屏") {
-                                            landscape = !landscape
-                                            activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                        }
-                                        MoreChip("切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                    Column(
-                        Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 150.dp)
-                            .widthIn(max = 300.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color.Black.copy(alpha = .78f))
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
-                    ) {
-                        MoreRow("循环", if (loopEnabled) "开" else "关") {
-                            loopEnabled = !loopEnabled
-                            player.setProperty("loop-file", if (loopEnabled) "inf" else "no")
-                        }
-                        MoreRow("定时", if (timerActive) "还剩 ${timerRemainingSec / 60} 分钟" else "未设置") {
-                            moreSub = if (moreSub == "定时") null else "定时"
-                        }
-                        if (moreSub == "定时") {
-                            listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
-                                MoreRow("　$mins 分钟后停止", "") {
-                                    timerMinutes = mins; timerActive = true
-                                    timerEndMs = System.currentTimeMillis() + mins * 60_000L
-                                    timerRemainingSec = mins * 60
-                                    moreSub = null
-                                }
-                            }
-                            MoreRow("　取消定时", "") {
-                                timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0; moreSub = null
-                            }
-                        }
-                        MoreRow("AB重复", if (abEnd >= 0f) "已启用" else if (abStart >= 0f) "A 点已设" else "未设置") {
-                            when {
-                                abEnd >= 0f -> {
-                                    abStart = -1f; abEnd = -1f
-                                    player.setProperty("ab-loop-a", "no")
-                                    player.setProperty("ab-loop-b", "no")
-                                    gestureHint = "AB循环已取消"
-                                }
-                                abStart >= 0f -> {
-                                    abEnd = position.coerceAtLeast(abStart + 0.5f)
-                                    player.setProperty("ab-loop-a", abStart.toString())
-                                    player.setProperty("ab-loop-b", abEnd.toString())
-                                    gestureHint = "AB循环已启用"
-                                }
-                                else -> { abStart = position; gestureHint = "A点已设" }
-                            }
-                        }
-                        MoreRow("截屏", "存到 Pictures/Screenshots") { takeScreenshot() }
-                        MoreRow("后台播放", if (backgroundAudio) "开" else "关") {
-                            backgroundAudio = !backgroundAudio
-                            player.setProperty("vid", if (backgroundAudio) "no" else "auto")
-                        }
-                        MoreRow("旋转屏幕", if (landscape) "横屏" else "竖屏") {
-                            landscape = !landscape
-                            activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        }
-                        MoreRow("切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
-                    }
-                    }
-                }
 
                 if (initState == 2) {
                     Text("libmpv 初始化失败，请检查运行日志", color = Color.White,
@@ -993,6 +988,51 @@ fun PlayerScreen(
         )
     }
 
+    if (pictureSettingsVisible && !pipMode) {
+        AlertDialog(
+            onDismissRequest = { pictureSettingsVisible = false },
+            title = { Text("画面设置") },
+            text = {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    Text("画面调整", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    Text("亮度：${picBrightness.toInt()}", color = Color.White)
+                    Slider(value = picBrightness, onValueChange = { picBrightness = it; player.setProperty("brightness", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("brightness", picBrightness.toInt().toString()).apply() })
+                    Text("对比度：${picContrast.toInt()}", color = Color.White)
+                    Slider(value = picContrast, onValueChange = { picContrast = it; player.setProperty("contrast", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("contrast", picContrast.toInt().toString()).apply() })
+                    Text("饱和度：${picSaturation.toInt()}", color = Color.White)
+                    Slider(value = picSaturation, onValueChange = { picSaturation = it; player.setProperty("saturation", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("saturation", picSaturation.toInt().toString()).apply() })
+                    Text("伽马：${picGamma.toInt()}", color = Color.White)
+                    Slider(value = picGamma, onValueChange = { picGamma = it; player.setProperty("gamma", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("gamma", picGamma.toInt().toString()).apply() })
+                    Text("色调：${picHue.toInt()}", color = Color.White)
+                    Slider(value = picHue, onValueChange = { picHue = it; player.setProperty("hue", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("hue", picHue.toInt().toString()).apply() })
+                    Text("铺满：${"%.2f".format(picPanscan)}", color = Color.White)
+                    Slider(value = picPanscan, onValueChange = { picPanscan = it; player.setProperty("panscan", it.toString()) }, valueRange = 0f..1f, onValueChangeFinished = { playerPrefs.edit().putString("panscan", picPanscan.toString()).apply() })
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
+                    Text("旋转", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(0, 90, 180, 270).forEach { deg ->
+                            TextButton(onClick = { videoRotate = deg; player.setProperty("video-rotate", deg.toString()); playerPrefs.edit().putString("video-rotate", deg.toString()).apply() }) { Text("${deg}°", color = if (videoRotate == deg) PlayerAccent else Color.White) }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
+                    Text("其他", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth().clickable { deinterlaceOn = !deinterlaceOn; player.setProperty("deinterlace", if (deinterlaceOn) "yes" else "no"); playerPrefs.edit().putString("deinterlace", if (deinterlaceOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (deinterlaceOn) "✓ 去隔行" else "□ 去隔行", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { debandOn = !debandOn; player.setProperty("deband", if (debandOn) "yes" else "no"); playerPrefs.edit().putString("deband", if (debandOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (debandOn) "✓ 去色带" else "□ 去色带", color = Color.White) }
+                    Text("锐化：${"%.1f".format(sharpness)}", color = Color.White)
+                    Slider(value = sharpness, onValueChange = { sharpness = it; applyVideoFilters() }, valueRange = 0f..1.5f, onValueChangeFinished = { playerPrefs.edit().putString("sharpness", sharpness.toString()).apply() })
+                    TextButton(onClick = {
+                        picBrightness = 0f; picContrast = 0f; picSaturation = 0f; picGamma = 0f; picHue = 0f; picPanscan = 0f; videoRotate = 0; deinterlaceOn = false; debandOn = false; sharpness = 0f
+                        player.setProperty("brightness", "0"); player.setProperty("contrast", "0"); player.setProperty("saturation", "0"); player.setProperty("gamma", "0"); player.setProperty("hue", "0"); player.setProperty("panscan", "0"); player.setProperty("video-rotate", "0"); player.setProperty("deinterlace", "no"); player.setProperty("deband", "no")
+                        applyVideoFilters()
+                        playerPrefs.edit().putString("brightness", "0").putString("contrast", "0").putString("saturation", "0").putString("gamma", "0").putString("hue", "0").putString("panscan", "0").putString("video-rotate", "0").putString("deinterlace", "no").putString("deband", "no").putString("sharpness", "0").apply()
+                    }) { Text("恢复默认画面") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pictureSettingsVisible = false }) { Text("完成") } },
+            containerColor = Color(0xFF151D26), titleContentColor = Color.White, textContentColor = PlayerMuted
+        )
+    }
+
     if (!pipMode) activeTool?.let { tool ->
         val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
         val options = when (tool) {
@@ -1003,17 +1043,17 @@ fun PlayerScreen(
             onDismissRequest = { activeTool = null },
             title = { Text(tool) },
             text = {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    if (tool == "字幕" || tool == "音轨") {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    if (tool == "字幕" || tool == "声音") {
                         val property = if (tool == "字幕") "sid" else "aid"
                         Row(Modifier.fillMaxWidth().clickable {
                             // “自动选择音轨”必须是 aid=auto；aid=no 会静音（之前误写成 no）
-                            if (tool == "音轨") player.setProperty("aid", "auto") else player.setProperty(property, "no")
+                            if (tool == "声音") player.setProperty("aid", "auto") else player.setProperty(property, "no")
                             activeTool = null
                         }.padding(vertical = 12.dp)) {
                             Text(if (tool == "字幕") "关闭字幕" else "自动选择音轨", color = Color.White)
                         }
-                        if (tool == "音轨") {
+                        if (tool == "声音") {
                             Text("音频声道", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                             listOf("自动" to "auto", "立体声" to "stereo", "原始声道" to "original").forEach { (label, mode) ->
                                 Row(Modifier.fillMaxWidth().clickable {
@@ -1033,6 +1073,36 @@ fun PlayerScreen(
                             }.padding(vertical = 12.dp)) {
                                 Text(title, color = if (track.selected) PlayerAccent else Color.White)
                             }
+                        }
+                        if (tool == "声音") {
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
+                            Text("音量", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                            Text("音量增益：${volumeBoost.toInt()}%（手势调的是系统音量，两者相乘）", color = Color.White)
+                            Slider(value = volumeBoost, onValueChange = { volumeBoost = it; player.setProperty("volume", it.toInt().toString()) }, valueRange = 100f..200f, onValueChangeFinished = { playerPrefs.edit().putString("volume-boost", volumeBoost.toInt().toString()).apply() })
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
+                            Text("音画同步", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                            Text("时间偏移：${"%.1f".format(audioDelay)} 秒", color = Color.White)
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
+                                    TextButton(onClick = { audioDelay = (audioDelay + delta).coerceIn(-30f, 30f); player.setProperty("audio-delay", audioDelay.toString()); playerPrefs.edit().putString("audio-delay", audioDelay.toString()).apply() }) { Text(if (delta > 0) "+$delta" else "$delta") }
+                                }
+                            }
+                            TextButton(onClick = { audioDelay = 0f; player.setProperty("audio-delay", "0"); playerPrefs.edit().putString("audio-delay", "0").apply() }) { Text("重置同步") }
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
+                            Text("音效", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth().clickable { dynaudnormOn = !dynaudnormOn; applyAudioFilters(); playerPrefs.edit().putString("dynaudnorm", if (dynaudnormOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (dynaudnormOn) "✓ 动态均衡" else "□ 动态均衡", color = Color.White) }
+                            Row(Modifier.fillMaxWidth().clickable { extrastereoOn = !extrastereoOn; applyAudioFilters(); playerPrefs.edit().putString("extrastereo", if (extrastereoOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (extrastereoOn) "✓ 立体声扩展" else "□ 立体声扩展", color = Color.White) }
+                            Row(Modifier.fillMaxWidth().clickable { earwaxOn = !earwaxOn; applyAudioFilters(); playerPrefs.edit().putString("earwax", if (earwaxOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (earwaxOn) "✓ 耳机串音" else "□ 耳机串音", color = Color.White) }
+                            Text("低音：${"%.1f".format(bassGain)} dB", color = Color.White)
+                            Slider(value = bassGain, onValueChange = { bassGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString("bass-gain", bassGain.toString()).apply() })
+                            Text("高音：${"%.1f".format(trebleGain)} dB", color = Color.White)
+                            Slider(value = trebleGain, onValueChange = { trebleGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString("treble-gain", trebleGain.toString()).apply() })
+                            TextButton(onClick = {
+                                volumeBoost = 100f; audioDelay = 0f; dynaudnormOn = false; extrastereoOn = false; earwaxOn = false; bassGain = 0f; trebleGain = 0f
+                                player.setProperty("volume", "100"); player.setProperty("audio-delay", "0")
+                                applyAudioFilters()
+                                playerPrefs.edit().putString("volume-boost", "100").putString("audio-delay", "0").putString("dynaudnorm", "no").putString("extrastereo", "no").putString("earwax", "no").putString("bass-gain", "0").putString("treble-gain", "0").apply()
+                            }) { Text("恢复默认声音") }
                         }
                     } else if (tool == "倍速") {
                         options.forEach { option ->
@@ -1080,30 +1150,19 @@ private fun formatFileSize(bytes: Long): String {
     return if (mb >= 1024.0) String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0) else String.format(java.util.Locale.US, "%.1f MB", mb)
 }
 
+// › 展开后顶上一排用的图标+文字项（跟参考图那排一样：图标在上、文字在下，状态再下一行）
 @Composable
-private fun MoreRow(label: String, state: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        if (state.isNotBlank()) Text(state, color = PlayerAccent, fontSize = 12.sp)
-    }
-}
-
-// 横屏一排用的小芯片：标签在上、状态在下，点开子项时整排换成子项（首个为 ‹ 返回）
-@Composable
-private fun MoreChip(label: String, state: String, onClick: () -> Unit) {
+private fun TopRowItem(icon: String, label: String, state: String, onClick: () -> Unit) {
     Column(
-        Modifier.clip(RoundedCornerShape(14.dp))
+        Modifier.clip(RoundedCornerShape(10.dp))
             .background(Color.White.copy(alpha = .08f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(label, color = Color.White, fontSize = 13.sp, maxLines = 1)
-        if (state.isNotBlank()) Text(state, color = PlayerAccent, fontSize = 11.sp, maxLines = 1)
+        Text(icon, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = Color.White, fontSize = 11.sp, maxLines = 1)
+        if (state.isNotBlank()) Text(state, color = PlayerAccent, fontSize = 10.sp, maxLines = 1)
     }
 }
 
