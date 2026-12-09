@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -38,6 +40,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -569,8 +572,10 @@ fun PlayerScreen(
         val fittedWidth = if (containerAspect > videoAspect) maxHeight * videoAspect else maxWidth
         val fittedHeight = if (containerAspect > videoAspect) maxHeight else maxWidth / videoAspect
         // Round-2 画面比例循环：0=适应（黑边），1=拉伸填满，2=裁剪填满（超出的部分由外层 clipToBounds 裁掉），3=100% 原分辨率（视频像素 1:1，超出的部分裁掉）
-        val nativeWidthDp = if (videoWidth > 0) (videoWidth / density.density).dp else fittedWidth
-        val nativeHeightDp = if (videoHeight > 0) (videoHeight / density.density).dp else fittedHeight
+        // 注意：BoxWithConstraintsScope 里没有 density，要用 LocalDensity.current
+        val localDensity = LocalDensity.current
+        val nativeWidthDp = if (videoWidth > 0) (videoWidth / localDensity.density).dp else fittedWidth
+        val nativeHeightDp = if (videoHeight > 0) (videoHeight / localDensity.density).dp else fittedHeight
         val videoBoxWidth = when (aspectMode) {
             1 -> maxWidth
             2 -> if (containerAspect > videoAspect) maxWidth else maxHeight * videoAspect
@@ -643,11 +648,9 @@ fun PlayerScreen(
         if (controlsVisible && !pipMode) {
             // Floating, glass-style controls inspired by the supplied reference.
             Box(Modifier.fillMaxSize()) {
+                // 左上按钮组：直接显示图标，不带半透明底框
                 Row(
-                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp)
-                        .clip(RoundedCornerShape(32.dp))
-                        .background(Color.Black.copy(alpha = .48f))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -661,10 +664,7 @@ fun PlayerScreen(
                 }
 
                 Row(
-                    Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 12.dp)
-                        .clip(RoundedCornerShape(32.dp))
-                        .background(Color.Black.copy(alpha = .48f))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -861,10 +861,7 @@ fun PlayerScreen(
                 }
 
                 Row(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 104.dp)
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(Color.Black.copy(alpha = .48f))
-                        .padding(horizontal = 7.dp, vertical = 7.dp),
+                    Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 104.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FloatingPlayerButton(listOf("适应", "拉伸", "裁剪", "100%")[aspectMode], "画面比例") {
@@ -1101,9 +1098,9 @@ private fun MoreChip(label: String, state: String, onClick: () -> Unit) {
 
 @Composable
 private fun FloatingPlayerButton(icon: String, description: String, onClick: () -> Unit) {
+    // 直接显示图标，不带半透明圆底（48dp 触摸范围不变）
     Box(
-        Modifier.size(48.dp).clip(CircleShape)
-            .background(Color.Black.copy(alpha = .28f))
+        Modifier.size(48.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
