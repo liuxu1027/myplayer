@@ -6,10 +6,14 @@ import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.SurfaceView
 import android.media.AudioManager
 import android.provider.Settings
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.documentfile.provider.DocumentFile
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,10 +43,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -153,13 +159,13 @@ fun PlayerScreen(
     var externalSubtitleName by remember(uri) { mutableStateOf("") }
     // 发起选择时记下当时的 uri；选完若已切歌就丢弃，避免字幕写到新视频上
     var subtitleTargetUri by remember { mutableStateOf("") }
-    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
-        if (picked == null || subtitleTargetUri != uri) return@rememberLauncherForActivityResult
-        runCatching { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    // 外挂字幕加载（系统选择器 / 播放器内选字幕窗口 / 同名自动加载共用）：复制到 cache 后调 addSubtitle
+    fun loadExternalSubtitle(picked: Uri, displayName: String? = null, silent: Boolean = false) {
+        val targetUri = uri
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
-                    val display = context.contentResolver.query(picked, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    val display = displayName ?: context.contentResolver.query(picked, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
                     val ext = display?.substringAfterLast('.', "srt")?.lowercase()?.takeIf { it in listOf("srt", "ass", "ssa", "vtt", "sub", "smi") } ?: "srt"
                     // 复用固定文件名，写之前删掉旧的 external_subtitle_* 缓存，不再每选一次多一个文件
                     context.cacheDir.listFiles { f -> f.name.startsWith("external_subtitle") }?.forEach { it.delete() }
@@ -170,20 +176,46 @@ fun PlayerScreen(
                 }.getOrNull()
             }
             if (loaded == null) {
-                gestureHint = "字幕文件读取失败"
+                if (!silent) gestureHint = "字幕文件读取失败"
                 return@launch
             }
-            if (subtitleTargetUri != uri) return@launch
+            if (targetUri != uri) return@launch
             // MpvPlayer.addSubtitle 按 JNI sub-add 返回值返回 Boolean（另一侧改造中）；只在成功时显示已加载
             val ok = player.addSubtitle(loaded.first)
             if (ok) {
                 externalSubtitleName = loaded.second
-            } else {
+                if (silent) gestureHint = "已自动加载字幕：${loaded.second}"
+            } else if (!silent) {
                 gestureHint = "字幕加载失败，请换一个文件试试"
             }
         }
     }
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        if (picked == null || subtitleTargetUri != uri) return@rememberLauncherForActivityResult
+        runCatching { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        loadExternalSubtitle(picked)
+    }
+    // 字幕文件夹（设置 > 列表里设定）：播放器内选字幕窗口与同名自动加载都从这里找
+    var subtitleFolderUris by remember { mutableStateOf(readSubtitleFolderUris(context)) }
+    // 播放器内选字幕窗口：false=字幕设置页，true=文件列表页
+    var subtitleFilePickerMode by remember { mutableStateOf(false) }
+    var subtitleFiles by remember { mutableStateOf<List<SubtitleFile>?>(null) }
+    val videoBaseName = displayName.substringBeforeLast('.', displayName)
+    // 选字幕窗口里的“＋ 添加文件夹”：授权一次就记住
+    val subtitleFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        treeUri?.let {
+            val err = addSubtitleFolder(context, it)
+            if (err == null) {
+                subtitleFolderUris = readSubtitleFolderUris(context)
+                scope.launch { subtitleFiles = withContext(Dispatchers.IO) { sortSubtitleFiles(listSubtitleFiles(context, subtitleFolderUris), videoBaseName) } }
+            } else {
+                gestureHint = err
+            }
+        }
+    }
     var landscape by remember { mutableStateOf(false) }
+    // 横屏时屏幕高度只有约 360dp，弹窗内容限高 200dp 才能把标题和“完成”都露出来；竖屏保持 520dp
+    val isLandscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     var loopEnabled by remember(uri) { mutableStateOf(false) }
     var abStart by remember(uri) { mutableFloatStateOf(-1f) }
     var abEnd by remember(uri) { mutableFloatStateOf(-1f) }
@@ -419,6 +451,29 @@ fun PlayerScreen(
             applyAudioFilters()
         }
         onDispose { onBackgroundAudioChanged(false); saveHistory(); player.release() }
+    }
+
+    // 同名字幕自动加载：切到新视频后，在后台扫已设的字幕文件夹，找到同名的就自动加载（只加载一个；中途手动关掉不会再加回来）
+    LaunchedEffect(uri) {
+        if (!readSubtitleAutoLoad(context)) return@LaunchedEffect
+        val folders = readSubtitleFolderUris(context)
+        if (folders.isEmpty()) return@LaunchedEffect
+        delay(1200)
+        if (externalSubtitleName.isNotBlank()) return@LaunchedEffect
+        val match = withContext(Dispatchers.IO) {
+            findBestSubtitleMatch(listSubtitleFiles(context, folders), videoBaseName)
+        }
+        if (match == null) return@LaunchedEffect
+        if (externalSubtitleName.isNotBlank()) return@LaunchedEffect
+        loadExternalSubtitle(match.uri, match.name, silent = true)
+    }
+
+    // 选字幕窗口打开时（或切歌后）列出已设文件夹里的全部字幕，同名排前面
+    LaunchedEffect(subtitleFilePickerMode, uri) {
+        if (!subtitleFilePickerMode) { subtitleFiles = null; return@LaunchedEffect }
+        subtitleFiles = withContext(Dispatchers.IO) {
+            sortSubtitleFiles(listSubtitleFiles(context, readSubtitleFolderUris(context)), videoBaseName)
+        }
     }
 
     // 切歌（uri 变化）不重置屏幕方向：只在彻底退出播放器时才恢复系统方向
@@ -822,34 +877,8 @@ fun PlayerScreen(
                 }
 
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatTime(position), color = Color.White, fontSize = 13.sp)
-                        Text("-${formatTime((duration - position).coerceAtLeast(0f))}", color = Color.White, fontSize = 13.sp)
-                    }
-                    // Round-2 细线进度条：Slider 只保留 28dp 触摸与拖动行为，轨道与滑块透明，细线另画
-                    Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .42f)))
-                        val progressFrac = if (duration > 0f) (position / duration).coerceIn(0f, 1f) else 0f
-                        Box(Modifier.fillMaxWidth().height(3.dp), contentAlignment = Alignment.CenterStart) {
-                            Box(Modifier.fillMaxWidth(progressFrac).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF83DCCB))) {
-                                Box(Modifier.size(4.dp, 14.dp).align(Alignment.CenterEnd).background(Color(0xFF83DCCB), RoundedCornerShape(2.dp)))
-                            }
-                        }
-                        Slider(
-                            value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
-                            onValueChange = { position = it },
-                            onValueChangeFinished = { player.seekTo(position.toDouble()) },
-                            valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
-                            enabled = ready && duration > 0f,
-                            modifier = Modifier.fillMaxSize(),
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.Transparent,
-                                activeTrackColor = Color.Transparent,
-                                inactiveTrackColor = Color.Transparent
-                            )
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // 播放控制（上一曲/播放暂停/下一曲）在时间线上方
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         val queueIndex = queue.indexOf(uri)
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                             Text("◀|", color = Color.White, fontSize = 25.sp,
@@ -863,6 +892,34 @@ fun PlayerScreen(
                             Text("|▶", color = Color.White, fontSize = 25.sp,
                                 modifier = Modifier.clickable(enabled = queueIndex >= 0 && queueIndex < queue.lastIndex) { onSelectMedia(queue[queueIndex + 1]) }.padding(12.dp))
                         }
+                    }
+                    // 时间条缩短：时间放两头，进度条夹中间
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatTime(position), color = Color.White, fontSize = 13.sp)
+                        // Round-2 细线进度条：Slider 只保留 28dp 触摸与拖动行为，轨道与滑块透明，细线另画
+                        Box(Modifier.weight(1f).height(28.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .42f)))
+                            val progressFrac = if (duration > 0f) (position / duration).coerceIn(0f, 1f) else 0f
+                            Box(Modifier.fillMaxWidth().height(3.dp), contentAlignment = Alignment.CenterStart) {
+                                Box(Modifier.fillMaxWidth(progressFrac).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF83DCCB))) {
+                                    Box(Modifier.size(4.dp, 14.dp).align(Alignment.CenterEnd).background(Color(0xFF83DCCB), RoundedCornerShape(2.dp)))
+                                }
+                            }
+                            Slider(
+                                value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
+                                onValueChange = { position = it },
+                                onValueChangeFinished = { player.seekTo(position.toDouble()) },
+                                valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
+                                enabled = ready && duration > 0f,
+                                modifier = Modifier.fillMaxSize(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.Transparent,
+                                    activeTrackColor = Color.Transparent,
+                                    inactiveTrackColor = Color.Transparent
+                                )
+                            )
+                        }
+                        Text("-${formatTime((duration - position).coerceAtLeast(0f))}", color = Color.White, fontSize = 13.sp)
                     }
                 }
 
@@ -940,27 +997,54 @@ fun PlayerScreen(
     }
 
     if (subtitleSettingsVisible && !pipMode) {
-        AlertDialog(
-            onDismissRequest = { subtitleSettingsVisible = false },
-            title = { Text("字幕设置") },
-            text = {
-                Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        SideDialog(
+            title = if (subtitleFilePickerMode) "选择字幕文件" else "字幕设置",
+            isLandscape = isLandscape,
+            onDismiss = { subtitleSettingsVisible = false; subtitleFilePickerMode = false }
+        ) {
+            if (subtitleFilePickerMode) {
+                // 选字幕文件页：已设文件夹里的全部字幕，同名排前面
+                Row(Modifier.fillMaxWidth().clickable { subtitleFilePickerMode = false }.padding(vertical = 8.dp)) { Text("‹ 返回字幕设置", color = PlayerAccent) }
+                val files = subtitleFiles
+                if (subtitleFolderUris.isEmpty()) {
+                    Text("还没有设置字幕文件夹", color = Color.White)
+                    Text("去设置 > 列表 > 字幕文件夹添加，之后这里会列出文件夹里的字幕。", color = PlayerMuted, fontSize = 12.sp, lineHeight = 17.sp)
+                } else if (files == null) {
+                    Text("正在查找字幕…", color = PlayerMuted)
+                } else if (files.isEmpty()) {
+                    Text("这些文件夹里没有找到字幕文件", color = Color.White)
+                    Text("只认 .srt/.ass/.ssa/.vtt/.sub/.smi，换个文件夹试试。", color = PlayerMuted, fontSize = 12.sp, lineHeight = 17.sp)
+                } else {
+                    files.forEach { file ->
+                        Row(Modifier.fillMaxWidth().clickable { loadExternalSubtitle(file.uri, file.name); subtitleFilePickerMode = false }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(file.folder, color = PlayerMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { subtitleFolderPicker.launch(null) }.padding(vertical = 8.dp)) { Text("＋ 添加文件夹", color = PlayerAccent) }
+                Row(Modifier.fillMaxWidth().clickable { subtitleTargetUri = uri; subtitlePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "application/x-ass", "application/x-ssa")) }.padding(vertical = 8.dp)) { Text("用系统选择器", color = Color.White) }
+            } else {
                     Text("字幕来源", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Row(Modifier.fillMaxWidth().clickable { subtitleTargetUri = uri; subtitlePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "application/x-ass", "application/x-ssa")) }.padding(vertical = 12.dp)) { Text("＋ 添加外部字幕文件", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { subtitleFilePickerMode = true }.padding(vertical = 8.dp)) { Text("＋ 添加外部字幕文件", color = Color.White) }
                     if (externalSubtitleName.isNotBlank()) Text("已加载：$externalSubtitleName", color = PlayerMuted, fontSize = 11.sp)
-                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "auto") }.padding(vertical = 8.dp)) { Text("自动选择内置字幕", color = Color.White) }
-                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "no") }.padding(vertical = 8.dp)) { Text("关闭字幕", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "auto") }.padding(vertical = 6.dp)) { Text("自动选择内置字幕", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "no") }.padding(vertical = 6.dp)) { Text("关闭字幕", color = Color.White) }
                     tracks.filter { it.type == "sub" }.forEach { track ->
-                        Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", track.id) }.padding(vertical = 8.dp)) {
+                        Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", track.id) }.padding(vertical = 6.dp)) {
                             Text((track.title.ifBlank { track.language.ifBlank { "字幕轨道 ${track.id}" } }) + if (track.selected) " ✓" else "", color = if (track.selected) PlayerAccent else Color.White)
                         }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
                     Text("字幕同步", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                     Text("时间偏移：${"%.1f".format(subtitleDelay)} 秒", color = Color.White)
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // 步进按钮各占 1/6 宽、字号 13sp、内边距 2dp：一行放得下，不再折行
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
-                            TextButton(onClick = { subtitleDelay = (subtitleDelay + delta).coerceIn(-30f, 30f); player.setProperty("sub-delay", subtitleDelay.toString()); playerPrefs.edit().putString("sub-delay", subtitleDelay.toString()).apply() }) { Text(if (delta > 0) "+$delta" else "$delta") }
+                            TextButton(onClick = { subtitleDelay = (subtitleDelay + delta).coerceIn(-30f, 30f); player.setProperty("sub-delay", subtitleDelay.toString()); playerPrefs.edit().putString("sub-delay", subtitleDelay.toString()).apply() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) { Text(if (delta > 0) "+$delta" else "$delta", fontSize = 13.sp, maxLines = 1) }
                         }
                     }
                     TextButton(onClick = { subtitleDelay = 0f; player.setProperty("sub-delay", "0"); playerPrefs.edit().putString("sub-delay", "0").apply() }) { Text("重置同步") }
@@ -973,27 +1057,24 @@ fun PlayerScreen(
                     Text("描边粗细：${"%.1f".format(subtitleBorder)}", color = Color.White)
                     Slider(value = subtitleBorder, onValueChange = { subtitleBorder = it; player.setProperty("sub-border-size", it.toString()) }, valueRange = 0f..6f, onValueChangeFinished = { playerPrefs.edit().putString("sub-border-size", subtitleBorder.toString()).apply() })
                     listOf("#FFFFFF" to "白色", "#FFFF00" to "黄色", "#00FF00" to "绿色", "#00BFFF" to "蓝色").forEach { (value, label) ->
-                        Row(Modifier.fillMaxWidth().clickable { subtitleColor = value; player.setProperty("sub-color", value); playerPrefs.edit().putString("sub-color", value).apply() }.padding(vertical = 7.dp)) { Text("●  $label", color = if (subtitleColor == value) PlayerAccent else Color.White) }
+                        Row(Modifier.fillMaxWidth().clickable { subtitleColor = value; player.setProperty("sub-color", value); playerPrefs.edit().putString("sub-color", value).apply() }.padding(vertical = 6.dp)) { Text("●  $label", color = if (subtitleColor == value) PlayerAccent else Color.White) }
                     }
-                    Row(Modifier.fillMaxWidth().clickable { subtitleBold = !subtitleBold; player.setProperty("sub-bold", if (subtitleBold) "yes" else "no"); playerPrefs.edit().putString("sub-bold", if (subtitleBold) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (subtitleBold) "✓ 粗体字幕" else "□ 粗体字幕", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { subtitleBold = !subtitleBold; player.setProperty("sub-bold", if (subtitleBold) "yes" else "no"); playerPrefs.edit().putString("sub-bold", if (subtitleBold) "yes" else "no").apply() }.padding(vertical = 8.dp)) { Text(if (subtitleBold) "✓ 粗体字幕" else "□ 粗体字幕", color = Color.White) }
                     TextButton(onClick = {
                         subtitleScale=1f; subtitleDelay=0f; subtitlePosition=100f; subtitleBorder=2f; subtitleBold=false; subtitleColor="#FFFFFF"
                         player.setProperty("sub-scale","1"); player.setProperty("sub-delay","0"); player.setProperty("sub-pos","100"); player.setProperty("sub-border-size","2"); player.setProperty("sub-color","#FFFFFF"); player.setProperty("sub-border-color","#000000"); player.setProperty("sub-bold","no")
                         playerPrefs.edit().putString("sub-scale","1").putString("sub-delay","0").putString("sub-pos","100").putString("sub-border-size","2").putString("sub-color","#FFFFFF").putString("sub-border-color","#000000").putString("sub-bold","no").apply()
                     }) { Text("恢复默认字幕样式") }
-                }
-            },
-            confirmButton = { TextButton(onClick = { subtitleSettingsVisible = false }) { Text("完成") } },
-            containerColor = Color(0xFF151D26), titleContentColor = Color.White, textContentColor = PlayerMuted
-        )
+            }
+        }
     }
 
     if (pictureSettingsVisible && !pipMode) {
-        AlertDialog(
-            onDismissRequest = { pictureSettingsVisible = false },
-            title = { Text("画面设置") },
-            text = {
-                Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        SideDialog(
+            title = "画面设置",
+            isLandscape = isLandscape,
+            onDismiss = { pictureSettingsVisible = false }
+        ) {
                     Text("画面调整", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                     Text("亮度：${picBrightness.toInt()}", color = Color.White)
                     Slider(value = picBrightness, onValueChange = { picBrightness = it; player.setProperty("brightness", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("brightness", picBrightness.toInt().toString()).apply() })
@@ -1026,11 +1107,7 @@ fun PlayerScreen(
                         applyVideoFilters()
                         playerPrefs.edit().putString("brightness", "0").putString("contrast", "0").putString("saturation", "0").putString("gamma", "0").putString("hue", "0").putString("panscan", "0").putString("video-rotate", "0").putString("deinterlace", "no").putString("deband", "no").putString("sharpness", "0").apply()
                     }) { Text("恢复默认画面") }
-                }
-            },
-            confirmButton = { TextButton(onClick = { pictureSettingsVisible = false }) { Text("完成") } },
-            containerColor = Color(0xFF151D26), titleContentColor = Color.White, textContentColor = PlayerMuted
-        )
+        }
     }
 
     if (!pipMode) activeTool?.let { tool ->
@@ -1039,11 +1116,12 @@ fun PlayerScreen(
             "倍速" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
             else -> emptyList()
         }
-        AlertDialog(
-            onDismissRequest = { activeTool = null },
-            title = { Text(tool) },
-            text = {
-                Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        SideDialog(
+            title = tool,
+            isLandscape = isLandscape,
+            confirmText = "关闭",
+            onDismiss = { activeTool = null }
+        ) {
                     if (tool == "字幕" || tool == "声音") {
                         val property = if (tool == "字幕") "sid" else "aid"
                         Row(Modifier.fillMaxWidth().clickable {
@@ -1082,9 +1160,10 @@ fun PlayerScreen(
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = .15f))
                             Text("音画同步", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                             Text("时间偏移：${"%.1f".format(audioDelay)} 秒", color = Color.White)
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            // 音画同步步进按钮：与字幕同步同款，一行放得下，不再折行
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
-                                    TextButton(onClick = { audioDelay = (audioDelay + delta).coerceIn(-30f, 30f); player.setProperty("audio-delay", audioDelay.toString()); playerPrefs.edit().putString("audio-delay", audioDelay.toString()).apply() }) { Text(if (delta > 0) "+$delta" else "$delta") }
+                                    TextButton(onClick = { audioDelay = (audioDelay + delta).coerceIn(-30f, 30f); player.setProperty("audio-delay", audioDelay.toString()); playerPrefs.edit().putString("audio-delay", audioDelay.toString()).apply() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) { Text(if (delta > 0) "+$delta" else "$delta", fontSize = 13.sp, maxLines = 1) }
                                 }
                             }
                             TextButton(onClick = { audioDelay = 0f; player.setProperty("audio-delay", "0"); playerPrefs.edit().putString("audio-delay", "0").apply() }) { Text("重置同步") }
@@ -1121,13 +1200,7 @@ fun PlayerScreen(
                             player.setPaused(false); playing = true; activeTool = null
                         }.padding(vertical = 12.dp)) { Text("继续播放", color = Color.White) }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { activeTool = null }) { Text("关闭") } },
-            containerColor = Color(0xFF151D26),
-            titleContentColor = Color.White,
-            textContentColor = PlayerMuted
-        )
+        }
     }
 }
 
@@ -1193,4 +1266,99 @@ private fun formatTime(seconds: Float): String {
     val secs = total % 60
     return if (hours > 0) "%02d:%02d:%02d".format(hours, minutes, secs)
     else "%02d:%02d".format(minutes, secs)
+}
+
+// 播放器弹出菜单（字幕/画面/声音/倍速）：AlertDialog 只能居中，横屏会盖住画面中间；
+// 用 Dialog + Box 对齐：横屏放右侧（留出左边看视频），竖屏居中
+@Composable
+private fun SideDialog(
+    title: String,
+    isLandscape: Boolean,
+    onDismiss: () -> Unit,
+    confirmText: String = "完成",
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            Modifier.fillMaxSize(),
+            contentAlignment = if (isLandscape) Alignment.CenterEnd else Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(start = if (isLandscape) 0.dp else 24.dp, end = if (isLandscape) 16.dp else 24.dp)
+                    .fillMaxWidth(if (isLandscape) 0.44f else 1f)
+                    .widthIn(max = 360.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF151D26),
+                shadowElevation = 6.dp
+            ) {
+                Column(Modifier.padding(24.dp)) {
+                    Text(title, color = Color.White, fontSize = 22.sp)
+                    Spacer(Modifier.height(16.dp))
+                    // 横屏内容限高 200dp：标题+按钮+内边距约 150dp，总高约 350dp，360dp 高的横屏能完整显示
+                    Column(Modifier.heightIn(max = if (isLandscape) 200.dp else 520.dp).verticalScroll(rememberScrollState())) {
+                        content()
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onDismiss) { Text(confirmText, color = PlayerAccent) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 播放器内选字幕：已设文件夹里的字幕文件
+data class SubtitleFile(val uri: Uri, val name: String, val folder: String)
+
+private val SUBTITLE_EXTS = setOf("srt", "ass", "ssa", "vtt", "sub", "smi")
+
+// 列出所有已设字幕文件夹里的字幕文件（IO 线程调用；授权丢了的文件夹跳过）
+private fun listSubtitleFiles(context: android.content.Context, folderUris: List<String>): List<SubtitleFile> {
+    val out = mutableListOf<SubtitleFile>()
+    for (uriStr in folderUris) {
+        val treeUri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: continue
+        val folderName = subtitleFolderLabel(treeUri)
+        val dir = runCatching { DocumentFile.fromTreeUri(context, treeUri) }.getOrNull() ?: continue
+        val files = runCatching { dir.listFiles() }.getOrNull() ?: continue
+        for (f in files) {
+            if (f.isFile != true) continue
+            val name = f.name ?: continue
+            if (name.substringAfterLast('.', "").lowercase() in SUBTITLE_EXTS) out += SubtitleFile(f.uri, name, folderName)
+        }
+    }
+    return out
+}
+
+// 与视频同名的程度：0=完全同名，1=同名+语言后缀（如 电影.zh.srt），2=无关
+private fun subtitleMatchRank(fileName: String, videoBaseName: String): Int {
+    val base = fileName.substringBeforeLast('.', fileName).lowercase()
+    val video = videoBaseName.lowercase()
+    return when {
+        base == video -> 0
+        base.startsWith("$video.") -> 1
+        else -> 2
+    }
+}
+
+private fun sortSubtitleFiles(files: List<SubtitleFile>, videoBaseName: String): List<SubtitleFile> {
+    fun chineseFirst(name: String): Int {
+        val n = name.lowercase()
+        return if (listOf("zh", "chs", "cht", "cn", "中文", "简", "繁").any { n.contains(it) }) 0 else 1
+    }
+    return files.sortedWith(compareBy(
+        { subtitleMatchRank(it.name, videoBaseName) },
+        { if (subtitleMatchRank(it.name, videoBaseName) == 1) chineseFirst(it.name) else 0 },
+        { it.name.lowercase() }
+    ))
+}
+
+// 同名自动加载：只取排第一的同名字幕（完全同名或带语言后缀）；没有同名的返回 null
+private fun findBestSubtitleMatch(files: List<SubtitleFile>, videoBaseName: String): SubtitleFile? {
+    val first = sortSubtitleFiles(files, videoBaseName).firstOrNull() ?: return null
+    return if (subtitleMatchRank(first.name, videoBaseName) < 2) first else null
 }
