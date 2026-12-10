@@ -1,0 +1,148 @@
+package com.example.myplayer
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+
+// 后台保活：播放器仍在 Activity（PlayerScreen）里，服务只负责保活 + 通知栏控制。
+// 通知栏按钮通过 PlaybackControl 回调调回 PlayerScreen（暂停/下一曲/停止都在那边）。
+object PlaybackControl {
+    var title: String = ""
+    var isPlaying: Boolean = false
+    var onTogglePause: (() -> Unit)? = null
+    var onPrev: (() -> Unit)? = null
+    var onNext: (() -> Unit)? = null
+    var onStop: (() -> Unit)? = null
+    fun clear() {
+        title = ""
+        isPlaying = false
+        onTogglePause = null
+        onPrev = null
+        onNext = null
+        onStop = null
+    }
+}
+
+// 播放器打开期间调一次（之后每次暂停/切歌也调，刷新通知）；退出播放器时调 stopPlaybackService
+fun startOrUpdatePlaybackService(context: Context) {
+    val intent = Intent(context, PlaybackService::class.java).setAction(PlaybackService.ACTION_UPDATE)
+    if (PlaybackService.isRunning) {
+        context.startService(intent)
+    } else {
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
+        else context.startService(intent)
+    }
+}
+
+fun stopPlaybackService(context: Context) {
+    context.stopService(Intent(context, PlaybackService::class.java))
+}
+
+class PlaybackService : Service() {
+    companion object {
+        const val ACTION_UPDATE = "com.example.myplayer.action.UPDATE"
+        const val ACTION_TOGGLE = "com.example.myplayer.action.TOGGLE"
+        const val ACTION_PREV = "com.example.myplayer.action.PREV"
+        const val ACTION_NEXT = "com.example.myplayer.action.NEXT"
+        const val ACTION_STOP = "com.example.myplayer.action.STOP"
+        const val NOTIFICATION_ID = 1001
+        const val CHANNEL_ID = "playback"
+        var isRunning = false
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_TOGGLE -> {
+                PlaybackControl.onTogglePause?.invoke()
+                updateNotification()
+            }
+            ACTION_NEXT -> {
+                PlaybackControl.onNext?.invoke()
+                updateNotification()
+            }
+            ACTION_PREV -> {
+                PlaybackControl.onPrev?.invoke()
+                updateNotification()
+            }
+            ACTION_STOP -> {
+                if (PlaybackControl.onStop != null) PlaybackControl.onStop?.invoke()
+                else stopSelf()
+            }
+            else -> {
+                val notification = buildNotification()
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        runCatching { stopForeground(true) }
+        runCatching { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID) }
+        super.onDestroy()
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(CHANNEL_ID, "正在播放", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "播放器后台保活与控制"
+                setShowBadge(false)
+            }
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+        }
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification())
+    }
+
+    private fun actionIntent(action: String): PendingIntent {
+        val intent = Intent(this, PlaybackService::class.java).setAction(action)
+        return PendingIntent.getService(this, action.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun openPlayerIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun buildNotification(): Notification {
+        val playing = PlaybackControl.isPlaying
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(PlaybackControl.title.ifBlank { "MyPlayer" })
+            .setContentText(if (playing) "正在播放" else "已暂停")
+            .setContentIntent(openPlayerIntent())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "暂停" else "继续", actionIntent(ACTION_TOGGLE))
+            .addAction(android.R.drawable.ic_media_next, "下一曲", actionIntent(ACTION_NEXT))
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", actionIntent(ACTION_STOP))
+            .build()
+    }
+}
