@@ -13,21 +13,19 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 
 // 后台保活：播放器仍在 Activity（PlayerScreen）里，服务只负责保活 + 通知栏控制。
-// 通知栏按钮通过 PlaybackControl 回调调回 PlayerScreen（暂停/下一曲/停止都在那边）。
+// 通知栏按钮通过 PlaybackControl 回调调回 PlayerScreen（暂停/下一曲都在那边）。
 object PlaybackControl {
     var title: String = ""
     var isPlaying: Boolean = false
     var onTogglePause: (() -> Unit)? = null
     var onPrev: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
-    var onStop: (() -> Unit)? = null
     fun clear() {
         title = ""
         isPlaying = false
         onTogglePause = null
         onPrev = null
         onNext = null
-        onStop = null
     }
 }
 
@@ -52,7 +50,6 @@ class PlaybackService : Service() {
         const val ACTION_TOGGLE = "com.example.myplayer.action.TOGGLE"
         const val ACTION_PREV = "com.example.myplayer.action.PREV"
         const val ACTION_NEXT = "com.example.myplayer.action.NEXT"
-        const val ACTION_STOP = "com.example.myplayer.action.STOP"
         const val NOTIFICATION_ID = 1001
         const val CHANNEL_ID = "playback"
         var isRunning = false
@@ -79,10 +76,6 @@ class PlaybackService : Service() {
             ACTION_PREV -> {
                 PlaybackControl.onPrev?.invoke()
                 updateNotification()
-            }
-            ACTION_STOP -> {
-                if (PlaybackControl.onStop != null) PlaybackControl.onStop?.invoke()
-                else stopSelf()
             }
             else -> {
                 val notification = buildNotification()
@@ -142,7 +135,6 @@ class PlaybackService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "暂停" else "继续", actionIntent(ACTION_TOGGLE))
             .addAction(android.R.drawable.ic_media_next, "下一曲", actionIntent(ACTION_NEXT))
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", actionIntent(ACTION_STOP))
             .build()
     }
 }

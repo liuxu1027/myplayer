@@ -529,7 +529,6 @@ fun PlayerScreen(
                 val idx = latestQueue.indexOf(uri)
                 if (idx > 0) latestOnSelectMedia(latestQueue[idx - 1])
             }
-            PlaybackControl.onStop = { onBack() }
             // mpv.conf 编辑器（MainActivity 侧）与播放器共用此文件；不存在时跳过
             val confFile = java.io.File(context.filesDir, "mpv.conf")
             if (confFile.exists()) player.loadConfigFile(confFile.absolutePath)
