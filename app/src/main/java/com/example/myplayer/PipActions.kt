@@ -1,0 +1,40 @@
+package com.example.myplayer
+
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.util.Rational
+
+// PiP 小窗按钮：安卓只支持最多 3 个自定义按钮（全屏/关闭是系统自带的，不占名额）。
+// 三个按钮：上一曲、播放/暂停、下一曲；点按后发到 PlaybackService，再调回 PlayerScreen。
+// 调用方须保证 SDK>=26（PiP 本身就是 26+）。
+fun pipActionIntent(context: Context, action: String): PendingIntent {
+    val intent = Intent(context, PlaybackService::class.java).setAction(action)
+    return PendingIntent.getService(context, action.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+}
+
+fun buildPipParams(context: Context, aspectRatio: Rational, playing: Boolean): PictureInPictureParams {
+    val builder = PictureInPictureParams.Builder().setAspectRatio(aspectRatio)
+    if (Build.VERSION.SDK_INT >= 26) {
+        val actions = listOf(
+            RemoteAction(
+                Icon.createWithResource(context, android.R.drawable.ic_media_previous),
+                "上一曲", "上一曲", pipActionIntent(context, PlaybackService.ACTION_PREV)
+            ),
+            RemoteAction(
+                Icon.createWithResource(context, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
+                if (playing) "暂停" else "继续", if (playing) "暂停" else "继续", pipActionIntent(context, PlaybackService.ACTION_TOGGLE)
+            ),
+            RemoteAction(
+                Icon.createWithResource(context, android.R.drawable.ic_media_next),
+                "下一曲", "下一曲", pipActionIntent(context, PlaybackService.ACTION_NEXT)
+            )
+        )
+        builder.setActions(actions)
+    }
+    return builder.build()
+}
