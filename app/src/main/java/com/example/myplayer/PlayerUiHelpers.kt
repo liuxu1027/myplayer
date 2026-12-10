@@ -291,7 +291,7 @@ fun findBestSubtitleMatch(files: List<SubtitleFile>, videoBaseName: String): Sub
 fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
     val result = mutableListOf<LibraryMedia>()
     val collection = MediaStore.Files.getContentUri("external")
-    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_MODIFIED)
+    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE, MediaStore.Video.VideoColumns.WIDTH, MediaStore.Video.VideoColumns.HEIGHT)
     val selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=? OR " + MediaStore.Files.FileColumns.MEDIA_TYPE + "=?"
     val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO.toString())
     runCatching {
@@ -302,6 +302,9 @@ fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
             val pathCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
             val durationCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
             val modifiedCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+            val widthCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.WIDTH)
+            val heightCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.HEIGHT)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
                 val name = cursor.getString(nameCol) ?: "未命名媒体"
@@ -309,6 +312,9 @@ fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
                 val folder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
                 val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
                 val modified = if (modifiedCol >= 0) cursor.getLong(modifiedCol) else 0L
+                val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
+                val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
                 val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
                 val mediaType = cursor.getInt(mediaTypeCol)
                 val mediaCollection = when (mediaType) {
@@ -318,7 +324,7 @@ fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
                 }
                 if (mediaCollection != null) {
                     val uri = android.content.ContentUris.withAppendedId(mediaCollection, id).toString()
-                    result.add(LibraryMedia(uri, name, folder, mime, duration, modified))
+                    result.add(LibraryMedia(uri, name, folder, mime, duration, modified, size, width, height))
                 }
             }
         }
@@ -332,4 +338,3 @@ fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float>> = run
 }.getOrDefault(emptyList())
 
 fun writePlaybackHistory(items: List<Triple<String, String, Float>>): String = org.json.JSONArray().apply { items.forEach { put(org.json.JSONObject().put("uri", it.first).put("name", it.second).put("position", it.third.toDouble())) } }.toString()
-

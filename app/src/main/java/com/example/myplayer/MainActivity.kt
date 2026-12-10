@@ -29,12 +29,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.List as ListIcon
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SortByAlpha
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +67,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-data class LibraryMedia(val uri: String, val name: String, val folder: String, val mime: String, val duration: Long, val modified: Long = 0L)
+data class LibraryMedia(
+    val uri: String,
+    val name: String,
+    val folder: String,
+    val mime: String,
+    val duration: Long,
+    val modified: Long = 0L,
+    val size: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0
+)
+
+private const val CONTENT_ALL_FOLDERS = "全部文件夹"
+private const val CONTENT_FILES = "文件"
+private const val CONTENT_FOLDERS = "文件夹"
+private const val LAYOUT_LIST = "列表"
+private const val LAYOUT_GRID = "网格"
+private const val LAYOUT_THUMBNAIL = "缩略图"
+private const val SORT_TITLE = "标题"
+private const val SORT_DATE = "日期"
+private const val SORT_DURATION = "播放时间"
+private const val SORT_STATUS = "状态"
+private const val SORT_LENGTH = "长度"
+private const val SORT_SIZE = "大小"
+private const val SORT_RESOLUTION = "分辨率"
+private const val SORT_PATH = "路径"
+private const val SORT_FRAME_RATE = "帧率"
+private const val SORT_TYPE = "类型"
 
 // Round-2：按文件名与时长自动分类（海报、文件页筛选、分类直达页共用）
 private val EPISODE_PATTERN = Regex("(?i)(S\\d{1,2}E\\d{1,2}|\\bE\\d{1,3}\\b|第\\s*\\d+\\s*集|全\\s*\\d+\\s*集)")
@@ -1057,6 +1097,113 @@ private fun HomeScreen(
 }
 
 
+private fun sortMediaItems(items: List<LibraryMedia>, mode: String, context: android.content.Context): List<LibraryMedia> {
+    val playedUris = readPlaybackHistory(context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).getString("items", "[]"))
+        .mapTo(hashSetOf()) { it.first }
+    return when (mode) {
+        SORT_DATE -> items.sortedWith(compareByDescending<LibraryMedia> { it.modified }.thenBy { it.name.lowercase() })
+        SORT_DURATION, SORT_LENGTH -> items.sortedWith(compareByDescending<LibraryMedia> { it.duration }.thenBy { it.name.lowercase() })
+        SORT_STATUS -> items.sortedWith(compareByDescending<LibraryMedia> { it.uri in playedUris }.thenBy { it.name.lowercase() })
+        SORT_SIZE -> items.sortedWith(compareByDescending<LibraryMedia> { it.size }.thenBy { it.name.lowercase() })
+        SORT_RESOLUTION -> items.sortedWith(compareByDescending<LibraryMedia> { it.width.toLong() * it.height.toLong() }.thenBy { it.name.lowercase() })
+        SORT_PATH -> items.sortedWith(compareBy<LibraryMedia> { it.folder.lowercase() }.thenBy { it.name.lowercase() })
+        SORT_TYPE, SORT_FRAME_RATE -> items.sortedWith(compareBy<LibraryMedia> { it.mime.lowercase() }.thenBy { it.name.lowercase() })
+        else -> items.sortedBy { it.name.lowercase() }
+    }
+}
+
+@Composable
+private fun ViewOptionTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = label, tint = if (selected) Accent else AppTheme.colors.text, modifier = Modifier.size(34.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = if (selected) Accent else AppTheme.colors.text, fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ViewOptionsDialog(
+    contentMode: String,
+    layoutMode: String,
+    sortMode: String,
+    includeContentMode: Boolean = true,
+    onContentMode: (String) -> Unit,
+    onLayoutMode: (String) -> Unit,
+    onSortMode: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val contentOptions = listOf(
+        CONTENT_ALL_FOLDERS to Icons.Outlined.FolderOpen,
+        CONTENT_FILES to Icons.Outlined.Description,
+        CONTENT_FOLDERS to Icons.Outlined.Folder
+    )
+    val layoutOptions = listOf(LAYOUT_LIST to ListIcon, LAYOUT_GRID to Icons.Outlined.GridView)
+    val sortOptions = listOf(
+        SORT_TITLE to Icons.Outlined.SortByAlpha,
+        SORT_DATE to Icons.Outlined.CalendarMonth,
+        SORT_DURATION to Icons.Outlined.AccessTime,
+        SORT_STATUS to Icons.Outlined.PlaylistPlay,
+        SORT_LENGTH to Icons.Outlined.Timer,
+        SORT_SIZE to Icons.Outlined.Storage,
+        SORT_RESOLUTION to Icons.Outlined.HighQuality,
+        SORT_PATH to Icons.Outlined.Route,
+        SORT_FRAME_RATE to Icons.Outlined.Speed,
+        SORT_TYPE to Icons.Outlined.VideoFile
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成", color = Accent) } },
+        containerColor = Panel,
+        titleContentColor = AppTheme.colors.text,
+        textContentColor = AppTheme.colors.text,
+        title = { Text("视图") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (includeContentMode) Column(Modifier.weight(3f)) {
+                        Text("视图模式", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth()) {
+                            contentOptions.forEach { (label, icon) ->
+                                ViewOptionTile(label, icon, contentMode == label, Modifier.weight(1f)) { onContentMode(label) }
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(if (includeContentMode) 2f else 1f)) {
+                        Text("布局", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth()) {
+                            layoutOptions.forEach { (label, icon) ->
+                                ViewOptionTile(label, icon, layoutMode == label, Modifier.weight(1f)) { onLayoutMode(label) }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = AppTheme.colors.border, modifier = Modifier.padding(vertical = 8.dp))
+                Text("排序", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                sortOptions.chunked(5).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { (label, icon) ->
+                            ViewOptionTile(label, icon, sortMode == label, Modifier.weight(1f)) { onSortMode(label) }
+                        }
+                        repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileSection(
@@ -1079,8 +1226,10 @@ private fun FileSection(
     val thumbnailSelect = listPrefs.getBoolean("thumbnail_select", false)
     val newLabelDays = listPrefs.getInt("new_label_days", 0)
     var folderAction by remember { mutableStateOf<String?>(null) }
-    // Round-2：视图切换（列表/网格/缩略图，持久化）、长按多选
-    var viewMode by remember { mutableStateOf(excludedPrefs.getString("view_mode", "列表") ?: "列表") }
+    var contentMode by remember { mutableStateOf(excludedPrefs.getString("content_mode", CONTENT_ALL_FOLDERS) ?: CONTENT_ALL_FOLDERS) }
+    var layoutMode by remember { mutableStateOf(excludedPrefs.getString("view_mode", LAYOUT_LIST) ?: LAYOUT_LIST) }
+    var sortMode by remember { mutableStateOf(excludedPrefs.getString("sort_mode", SORT_TITLE) ?: SORT_TITLE) }
+    var showViewOptions by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<LibraryMedia?>(null) }
@@ -1090,8 +1239,8 @@ private fun FileSection(
         excludedPrefs.edit().putStringSet("expanded_folders", expandedFolders).apply()
     }
     BackHandler(enabled = selectedUris.isNotEmpty()) { selectedUris = emptySet() }
-    val grouped = remember(media, filter, hiddenFolders, searchText, assignmentVersion) {
-        media.asSequence()
+    val grouped = remember(media, filter, hiddenFolders, searchText, assignmentVersion, contentMode, sortMode) {
+        val filtered = media.asSequence()
             .filter { item -> item.folder !in hiddenFolders }
             .filter { item -> searchText.isBlank() || item.name.contains(searchText.trim(), ignoreCase = true) }
             .filter { item ->
@@ -1103,12 +1252,18 @@ private fun FileSection(
                     else -> true
                 }
             }
-            .groupBy { it.folder }
-            .toSortedMap()
+            .toList()
+        if (contentMode == CONTENT_FILES) {
+            mapOf("" to sortMediaItems(filtered, sortMode, context))
+        } else {
+            filtered.groupBy { it.folder }
+                .mapValues { (_, items) -> sortMediaItems(items, sortMode, context) }
+                .toSortedMap()
+        }
     }
-    val visibleCount = remember(grouped) { grouped.values.sumOf { it.size } }
+    val visibleCount = remember(grouped, contentMode) { if (contentMode == CONTENT_FOLDERS) grouped.size else grouped.values.sumOf { it.size } }
     // Round-2：记住列表位置（滚动索引+偏移持久化，返回时恢复；索引按当前总行数夹紧）
-    val totalRows = grouped.size + visibleCount
+    val totalRows = if (contentMode == CONTENT_FOLDERS) grouped.size else grouped.size + visibleCount
     val listState = rememberLazyListState()
     // 位置恢复：列表有内容后再跳一次（只一次）；创建时媒体可能还没加载完
     var scrollRestored by remember { mutableStateOf(false) }
@@ -1162,10 +1317,7 @@ private fun FileSection(
                 Text("媒体文件", color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 Text(status, color = Muted, fontSize = 11.sp)
             }
-            Text("视图：$viewMode", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable {
-                viewMode = when (viewMode) { "列表" -> "网格"; "网格" -> "缩略图"; else -> "列表" }
-                excludedPrefs.edit().putString("view_mode", viewMode).apply()
-            }.padding(10.dp))
+            Text("视图", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { showViewOptions = true }.padding(10.dp))
             Text("扫描", color = Accent, modifier = Modifier.clickable { onScan() }.padding(10.dp))
             Text("＋", color = Accent, fontSize = 23.sp, modifier = Modifier.clickable { onPick() }.padding(8.dp))
         }
@@ -1207,7 +1359,7 @@ private fun FileSection(
                 contentPadding = PaddingValues(bottom = 20.dp)
             ) {
                 grouped.forEach { (folder, folderItems) ->
-                    item(key = "folder:$folder") {
+                    if (contentMode != CONTENT_FILES) item(key = "folder:$folder") {
                         Row(
                             Modifier.fillMaxWidth().combinedClickable(onClick = { expandedFolders = if (folder in expandedFolders) expandedFolders - folder else expandedFolders + folder }, onLongClick = { folderAction = folder }).padding(top = 14.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1225,7 +1377,7 @@ private fun FileSection(
                             Text("${folderItems.size} 项", color = Muted, fontSize = 11.sp)
                         }
                     }
-                    if (folder in expandedFolders) {
+                    if (contentMode != CONTENT_FOLDERS && (contentMode == CONTENT_FILES || folder in expandedFolders)) {
                         val toggleSelect = { item: LibraryMedia ->
                             selectedUris = if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri
                         }
@@ -1237,8 +1389,8 @@ private fun FileSection(
                         val thumbClick = { item: LibraryMedia ->
                             if (thumbnailSelect) toggleSelect(item) else itemClick(item)
                         }
-                        when (viewMode) {
-                            "网格" -> {
+                        when (layoutMode) {
+                            LAYOUT_GRID -> {
                                 items(folderItems.chunked(3), key = { row -> row.joinToString("|") { it.uri } }) { row ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         row.forEach { item ->
@@ -1263,7 +1415,7 @@ private fun FileSection(
                                     Spacer(Modifier.height(8.dp))
                                 }
                             }
-                            "缩略图" -> {
+                            LAYOUT_THUMBNAIL -> {
                                 items(folderItems, key = { it.uri }) { item ->
                                     Row(
                                         Modifier.fillMaxWidth()
@@ -1345,6 +1497,17 @@ private fun FileSection(
             onDismiss = { renameTarget = null }
         )
     }
+    if (showViewOptions) {
+        ViewOptionsDialog(
+            contentMode = contentMode,
+            layoutMode = layoutMode,
+            sortMode = sortMode,
+            onContentMode = { value -> contentMode = value; excludedPrefs.edit().putString("content_mode", value).apply() },
+            onLayoutMode = { value -> layoutMode = value; excludedPrefs.edit().putString("view_mode", value).apply() },
+            onSortMode = { value -> sortMode = value; excludedPrefs.edit().putString("sort_mode", value).apply() },
+            onDismiss = { showViewOptions = false }
+        )
+    }
 
 }
 
@@ -1367,13 +1530,15 @@ private fun CategoryScreen(
     // 列表设置：点缩略图进多选、NEW 标签天数
     val thumbnailSelect = listPrefs.getBoolean("thumbnail_select", false)
     val newLabelDays = listPrefs.getInt("new_label_days", 0)
-    var viewMode by remember { mutableStateOf(libraryPrefs.getString("view_mode", "列表") ?: "列表") }
+    var layoutMode by remember { mutableStateOf(libraryPrefs.getString("view_mode", LAYOUT_LIST) ?: LAYOUT_LIST) }
+    var sortMode by remember { mutableStateOf(libraryPrefs.getString("sort_mode", SORT_TITLE) ?: SORT_TITLE) }
+    var showViewOptions by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<LibraryMedia?>(null) }
     BackHandler(enabled = selectedUris.isNotEmpty()) { selectedUris = emptySet() }
-    val items = remember(media, filter, assignmentVersion) {
-        media.filter { item ->
+    val items = remember(media, filter, assignmentVersion, sortMode) {
+        sortMediaItems(media.filter { item ->
             if (filter in customCategories) filter in (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet())
             else if (filter == "待整理") (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()).isEmpty()
             else when (filter) {
@@ -1383,12 +1548,12 @@ private fun CategoryScreen(
                 "电视剧" -> classifyMedia(item) == "电视剧"
                 else -> true
             }
-        }
+        }, sortMode, context)
     }
     // 分类页也记位置（按分类分开存；网格模式一行 3 个，行数要折算）
     val catListState = rememberLazyListState()
     var catRestoredFor by remember { mutableStateOf<String?>(null) }
-    val catRows = if (viewMode == "网格") (items.size + 2) / 3 else items.size
+    val catRows = if (layoutMode == LAYOUT_GRID) (items.size + 2) / 3 else items.size
     LaunchedEffect(catRows, filter) {
         if (catRestoredFor != filter && catRows > 0) {
             val idx = libraryPrefs.getInt("cat_scroll_index_$filter", 0).coerceIn(0, maxOf(0, catRows - 1))
@@ -1411,10 +1576,7 @@ private fun CategoryScreen(
                 Text(if (filter == "全部") "全部媒体" else filter, color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 Text("共 ${items.size} 个媒体", color = Muted, fontSize = 11.sp)
             }
-            Text("视图：$viewMode", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable {
-                viewMode = when (viewMode) { "列表" -> "网格"; "网格" -> "缩略图"; else -> "列表" }
-                libraryPrefs.edit().putString("view_mode", viewMode).apply()
-            }.padding(10.dp))
+            Text("视图", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { showViewOptions = true }.padding(10.dp))
         }
         if (selectedUris.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -1446,8 +1608,8 @@ private fun CategoryScreen(
                 if (thumbnailSelect) toggleSelect(item) else itemClick(item)
             }
             LazyColumn(state = catListState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
-                when (viewMode) {
-                    "网格" -> {
+                when (layoutMode) {
+                    LAYOUT_GRID -> {
                         items(items.chunked(3), key = { row -> row.joinToString("|") { it.uri } }) { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { item ->
@@ -1472,7 +1634,7 @@ private fun CategoryScreen(
                             Spacer(Modifier.height(8.dp))
                         }
                     }
-                    "缩略图" -> {
+                    LAYOUT_THUMBNAIL -> {
                         items(items, key = { it.uri }) { item ->
                             Row(
                                 Modifier.fillMaxWidth()
@@ -1549,6 +1711,18 @@ private fun CategoryScreen(
             currentName = item.name,
             onConfirm = { name -> requestRename(item, name); selectedUris = emptySet(); renameTarget = null },
             onDismiss = { renameTarget = null }
+        )
+    }
+    if (showViewOptions) {
+        ViewOptionsDialog(
+            contentMode = CONTENT_FILES,
+            layoutMode = layoutMode,
+            sortMode = sortMode,
+            includeContentMode = false,
+            onContentMode = {},
+            onLayoutMode = { value -> layoutMode = value; libraryPrefs.edit().putString("view_mode", value).apply() },
+            onSortMode = { value -> sortMode = value; libraryPrefs.edit().putString("sort_mode", value).apply() },
+            onDismiss = { showViewOptions = false }
         )
     }
 }
@@ -2167,5 +2341,3 @@ private fun isNewMedia(item: LibraryMedia, days: Int): Boolean {
     val nowSec = System.currentTimeMillis() / 1000
     return nowSec - item.modified < days * 86400L
 }
-
-
