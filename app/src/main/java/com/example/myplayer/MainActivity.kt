@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
     var backgroundAudioActive by mutableStateOf(false)
     var pendingPlayUri by mutableStateOf<String?>(null)
     var pipAspectRatio by mutableStateOf(android.util.Rational(16, 9))
+    var pipPlaying by mutableStateOf(true)
 
     fun updatePipAspect(ratio: android.util.Rational) {
         val aspect = ratio.numerator.toFloat() / ratio.denominator
@@ -77,18 +78,20 @@ class MainActivity : ComponentActivity() {
         val width = 1000
         val height = (width / aspect).toInt().coerceIn(420, 2380)
         pipAspectRatio = android.util.Rational(width, height)
+        refreshPipParams()
+    }
+
+    // PiP 小窗按钮刷新：播放/暂停图标随状态变；进 PiP、切歌/暂停、画面比例变时都调
+    fun refreshPipParams() {
         if (pipMode && android.os.Build.VERSION.SDK_INT >= 26) {
-            runCatching { setPictureInPictureParams(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build()) }
+            runCatching { setPictureInPictureParams(buildPipParams(this, pipAspectRatio, pipPlaying)) }
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (playerActive && !backgroundAudioActive && android.os.Build.VERSION.SDK_INT >= 26) {
-            val params = android.app.PictureInPictureParams.Builder()
-                .setAspectRatio(pipAspectRatio)
-                .build()
-            enterPictureInPictureMode(params)
+            enterPictureInPictureMode(buildPipParams(this, pipAspectRatio, pipPlaying))
         }
     }
 
@@ -124,6 +127,7 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) refreshPipParams()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -187,6 +191,11 @@ private fun MyPlayerApp(initialUri: String?) {
         privateUris = if (hidden) privateUris + uris else privateUris - uris.toSet()
         privatePrefs.edit().putStringSet("hidden_uris", privateUris).apply()
         applyLibraryFilter()
+    }
+    // 忘记 PIN 重置：清 PIN，并把隐藏的文件全部移回正常列表（文件本身还在）
+    fun resetPrivatePin() {
+        writePinHash(context, null)
+        setPrivate(privateUris.toList(), false)
     }
     fun setFolderHidden(folder: String, hidden: Boolean) {
         hiddenFolders = if (hidden) hiddenFolders + folder else hiddenFolders - folder
@@ -409,7 +418,7 @@ private fun MyPlayerApp(initialUri: String?) {
     }
 
     if (currentUri != null) {
-        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = currentQueue ?: library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it, 0L, currentQueue) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, onBackgroundAudioChanged = { enabled -> (context as? MainActivity)?.let { act -> act.backgroundAudioActive = enabled } }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9))
+        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = currentQueue ?: library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it, 0L, currentQueue) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, onBackgroundAudioChanged = { enabled -> (context as? MainActivity)?.let { act -> act.backgroundAudioActive = enabled } }, onPlayingChanged = { playing -> (context as? MainActivity)?.let { act -> act.pipPlaying = playing; act.refreshPipParams() } }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9))
     } else {
         Scaffold(
             containerColor = Bg,
@@ -453,6 +462,7 @@ private fun MyPlayerApp(initialUri: String?) {
                     library = library,
                     privateUris = privateUris,
                     onOpenPrivateSpace = { selectedTab = "隐藏空间" },
+                    onResetPrivatePin = { resetPrivatePin() },
                     onHideMedia = { setPrivate(it, true) },
                     requestDelete = { requestDelete(it) },
                     requestRename = { item, name -> requestRename(item, name) }
@@ -518,6 +528,7 @@ private fun MyPlayerApp(initialUri: String?) {
                     library = library,
                     privateUris = privateUris,
                     onOpenPrivateSpace = { selectedTab = "隐藏空间" },
+                    onResetPrivatePin = { resetPrivatePin() },
                     onHideMedia = { setPrivate(it, true) },
                     requestDelete = { requestDelete(it) },
                     requestRename = { item, name -> requestRename(item, name) }
@@ -712,6 +723,7 @@ private fun HomeScreen(
     library: List<LibraryMedia> = emptyList(),
     privateUris: Set<String> = emptySet(),
     onOpenPrivateSpace: () -> Unit = {},
+    onResetPrivatePin: () -> Unit = {},
     onHideMedia: (List<String>) -> Unit = {},
     requestDelete: (List<String>) -> Unit = {},
     requestRename: (LibraryMedia, String) -> Unit = { _, _ -> }
@@ -740,6 +752,8 @@ private fun HomeScreen(
     val lastPlayed: Triple<String, String, Float>? = if (recentUri != null && recentUri !in privateUris) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.filter { it.first !in privateUris }.firstOrNull()
     var showHistory by remember { mutableStateOf(false) }
     var showHiddenMenu by remember { mutableStateOf(false) }
+    var pinMode by remember { mutableStateOf<String?>(null) }
+    var showPinResetConfirm by remember { mutableStateOf(false) }
     // Round-2：分类长按菜单（重命名/删除）、海报封面轮换、单个媒体的长按操作
     var spaceAction by remember { mutableStateOf<String?>(null) }
     var renameSpace by remember { mutableStateOf<String?>(null) }
@@ -967,7 +981,7 @@ private fun HomeScreen(
             title = { Text("隐藏菜单") },
             text = {
                 Column {
-                    Row(Modifier.fillMaxWidth().clickable { showHiddenMenu = false; onOpenPrivateSpace() }.padding(vertical = 12.dp)) { Text("隐藏空间", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { showHiddenMenu = false; pinMode = if (readPinHash(context) == null) "setup" else "verify" }.padding(vertical = 12.dp)) { Text("隐藏空间", color = Color.White) }
                     Text("双击首页右上角图标打开", color = Muted, fontSize = 11.sp)
                 }
             },
@@ -975,14 +989,27 @@ private fun HomeScreen(
             containerColor = Panel
         )
     }
+    // 私密空间 PIN：首次进设 PIN，之后每次进都要输；忘记 PIN 可重置（清 PIN + 全部移出隐藏空间）
+    pinMode?.let { mode ->
+        PrivatePinDialog(
+            mode = mode,
+            onSuccess = { pinMode = null; onOpenPrivateSpace() },
+            onDismiss = { pinMode = null },
+            onForgotPin = if (mode == "verify") { { showPinResetConfirm = true } } else null
+        )
+    }
+    if (showPinResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPinResetConfirm = false },
+            title = { Text("重置 PIN") },
+            text = { Text("重置会清除 PIN，并把隐藏空间里的文件全部移回正常列表（文件本身还在）。确定吗？") },
+            confirmButton = { TextButton(onClick = { showPinResetConfirm = false; pinMode = null; onResetPrivatePin() }) { Text("重置", color = Color(0xFFFF7777)) } },
+            dismissButton = { TextButton(onClick = { showPinResetConfirm = false }) { Text("取消") } },
+            containerColor = Panel
+        )
+    }
 }
 
-private fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float>> = runCatching {
-    val array = org.json.JSONArray(raw ?: "[]")
-    (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { Triple(it.optString("uri"), it.optString("name"), it.optDouble("position", 0.0).toFloat()) } }.filter { it.first.isNotBlank() }
-}.getOrDefault(emptyList())
-
-private fun writePlaybackHistory(items: List<Triple<String, String, Float>>): String = org.json.JSONArray().apply { items.forEach { put(org.json.JSONObject().put("uri", it.first).put("name", it.second).put("position", it.third.toDouble())) } }.toString()
 
 @Composable
 private fun PosterItem(label: String, title: String, variant: Int, count: Int, thumbUri: String? = null, onClick: () -> Unit) {
@@ -1545,6 +1572,7 @@ private fun PrivateSpaceScreen(
     requestDelete: (List<String>) -> Unit = {}
 ) {
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showChangePin by remember { mutableStateOf(false) }
     BackHandler(enabled = selectedUris.isNotEmpty()) { selectedUris = emptySet() }
     Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1552,6 +1580,10 @@ private fun PrivateSpaceScreen(
                 Text("隐藏空间", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 Text("共 ${media.size} 个媒体 · 不会出现在首页、文件和分类里", color = Muted, fontSize = 11.sp)
             }
+            Text("修改 PIN", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { showChangePin = true }.padding(8.dp))
+        }
+        if (showChangePin) {
+            PrivatePinDialog(mode = "change", onSuccess = { showChangePin = false }, onDismiss = { showChangePin = false })
         }
         if (selectedUris.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -1753,43 +1785,6 @@ private fun readStringList(raw: String?): List<String> = runCatching {
 private fun writeStringList(items: List<String>): String =
     org.json.JSONArray().apply { items.forEach { put(it) } }.toString()
 
-private fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
-    val result = mutableListOf<LibraryMedia>()
-    val collection = MediaStore.Files.getContentUri("external")
-    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_MODIFIED)
-    val selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=? OR " + MediaStore.Files.FileColumns.MEDIA_TYPE + "=?"
-    val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO.toString())
-    runCatching {
-        context.contentResolver.query(collection, projection, selection, args, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
-            val pathCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-            val durationCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
-            val modifiedCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                val name = cursor.getString(nameCol) ?: "未命名媒体"
-                val mime = cursor.getString(mimeCol) ?: ""
-                val folder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
-                val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
-                val modified = if (modifiedCol >= 0) cursor.getLong(modifiedCol) else 0L
-                val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-                val mediaType = cursor.getInt(mediaTypeCol)
-                val mediaCollection = when (mediaType) {
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-                    else -> null
-                }
-                if (mediaCollection != null) {
-                    val uri = android.content.ContentUris.withAppendedId(mediaCollection, id).toString()
-                    result.add(LibraryMedia(uri, name, folder, mime, duration, modified))
-                }
-            }
-        }
-    }
-    return result
-}
 
 @Composable
 private fun NetworkScreen(modifier: Modifier = Modifier, onPlay: (String) -> Unit) {
