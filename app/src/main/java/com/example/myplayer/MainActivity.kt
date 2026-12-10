@@ -46,7 +46,6 @@ import androidx.compose.material.icons.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Route
-import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -93,7 +92,6 @@ private const val SORT_LENGTH = "长度"
 private const val SORT_SIZE = "大小"
 private const val SORT_RESOLUTION = "分辨率"
 private const val SORT_PATH = "路径"
-private const val SORT_FRAME_RATE = "帧率"
 private const val SORT_TYPE = "类型"
 
 // Round-2：按文件名与时长自动分类（海报、文件页筛选、分类直达页共用）
@@ -1107,7 +1105,7 @@ private fun sortMediaItems(items: List<LibraryMedia>, mode: String, context: and
         SORT_SIZE -> items.sortedWith(compareByDescending<LibraryMedia> { it.size }.thenBy { it.name.lowercase() })
         SORT_RESOLUTION -> items.sortedWith(compareByDescending<LibraryMedia> { it.width.toLong() * it.height.toLong() }.thenBy { it.name.lowercase() })
         SORT_PATH -> items.sortedWith(compareBy<LibraryMedia> { it.folder.lowercase() }.thenBy { it.name.lowercase() })
-        SORT_TYPE, SORT_FRAME_RATE -> items.sortedWith(compareBy<LibraryMedia> { it.mime.lowercase() }.thenBy { it.name.lowercase() })
+        SORT_TYPE -> items.sortedWith(compareBy<LibraryMedia> { it.mime.lowercase() }.thenBy { it.name.lowercase() })
         else -> items.sortedBy { it.name.lowercase() }
     }
 }
@@ -1159,7 +1157,6 @@ private fun ViewOptionsDialog(
         SORT_SIZE to Icons.Outlined.Storage,
         SORT_RESOLUTION to Icons.Outlined.HighQuality,
         SORT_PATH to Icons.Outlined.Route,
-        SORT_FRAME_RATE to Icons.Outlined.Speed,
         SORT_TYPE to Icons.Outlined.VideoFile
     )
     AlertDialog(
