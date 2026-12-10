@@ -62,13 +62,11 @@ import com.example.myplayer.player.MediaTrack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-val PlayerAccent = Color(0xFF83DCCB)
-val PlayerMuted = Color(0xFF9AA8B5)
 @Composable
 fun PlayerInfoRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = PlayerMuted, fontSize = 11.sp, modifier = Modifier.weight(0.34f))
-        Text(value, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(0.66f))
+        Text(value, color = AppTheme.colors.text, fontSize = 11.sp, modifier = Modifier.weight(0.66f))
     }
 }
 
@@ -135,7 +133,7 @@ fun AdvChipRow(options: List<Pair<String, String>>, current: String, onPick: (St
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEach { (label, value) ->
             TextButton(onClick = { onPick(value) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(label, color = if (current == value) PlayerAccent else Color.White, fontSize = 13.sp, maxLines = 1)
+                Text(label, color = if (current == value) PlayerAccent else AppTheme.colors.text, fontSize = 13.sp, maxLines = 1)
             }
         }
     }
@@ -145,7 +143,7 @@ fun AdvChipRow(options: List<Pair<String, String>>, current: String, onPick: (St
 @Composable
 fun AdvToggleRow(checked: Boolean, label: String, onToggle: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 6.dp)) {
-        Text(if (checked) "✓ $label" else "□ $label", color = Color.White)
+        Text(if (checked) "✓ $label" else "□ $label", color = AppTheme.colors.text)
     }
 }
 
@@ -174,7 +172,7 @@ fun ThinSlider(
                 ((sliderState.value - sliderState.valueRange.start) / (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
             } else 0f
             Box(Modifier.fillMaxWidth().height(2.dp)) {
-                Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .25f), RoundedCornerShape(1.dp)))
+                Box(Modifier.fillMaxWidth().height(2.dp).background(AppTheme.colors.trackInactive, RoundedCornerShape(1.dp)))
                 Box(Modifier.fillMaxWidth(fraction).height(2.dp).background(PlayerAccent, RoundedCornerShape(1.dp)))
             }
         }
@@ -217,11 +215,12 @@ fun SideDialog(
                     .fillMaxWidth(if (isLandscape) 0.44f else 1f)
                     .widthIn(max = 360.dp),
                 shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF151D26),
+                color = AppTheme.colors.panel,
+                border = androidx.compose.foundation.BorderStroke(1.dp, AppTheme.colors.border),
                 shadowElevation = 6.dp
             ) {
                 Column(Modifier.padding(24.dp)) {
-                    Text(title, color = Color.White, fontSize = 22.sp)
+                    Text(title, color = AppTheme.colors.text, fontSize = 22.sp)
                     Spacer(Modifier.height(16.dp))
                     // 横屏内容限高 200dp：标题+按钮+内边距约 150dp，总高约 350dp，360dp 高的横屏能完整显示
                     Column(Modifier.heightIn(max = if (isLandscape) 200.dp else 520.dp).verticalScroll(rememberScrollState())) {
