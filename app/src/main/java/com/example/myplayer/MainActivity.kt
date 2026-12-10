@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material.icons.outlined.MusicNote
@@ -40,13 +41,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.Route
-import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
@@ -86,13 +81,10 @@ private const val LAYOUT_GRID = "网格"
 private const val LAYOUT_THUMBNAIL = "缩略图"
 private const val SORT_TITLE = "标题"
 private const val SORT_DATE = "日期"
-private const val SORT_DURATION = "播放时间"
-private const val SORT_STATUS = "状态"
 private const val SORT_LENGTH = "长度"
-private const val SORT_SIZE = "大小"
-private const val SORT_RESOLUTION = "分辨率"
-private const val SORT_PATH = "路径"
-private const val SORT_TYPE = "类型"
+
+/** 排序默认方向：标题默认 A→Z（正序），日期默认最新在前，长度默认最长在前。 */
+private fun defaultSortAscending(mode: String): Boolean = mode == SORT_TITLE
 
 // Round-2：按文件名与时长自动分类（海报、文件页筛选、分类直达页共用）
 private val EPISODE_PATTERN = Regex("(?i)(S\\d{1,2}E\\d{1,2}|\\bE\\d{1,3}\\b|第\\s*\\d+\\s*集|全\\s*\\d+\\s*集)")
@@ -1095,18 +1087,13 @@ private fun HomeScreen(
 }
 
 
-private fun sortMediaItems(items: List<LibraryMedia>, mode: String, context: android.content.Context): List<LibraryMedia> {
-    val playedUris = readPlaybackHistory(context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).getString("items", "[]"))
-        .mapTo(hashSetOf()) { it.first }
+private fun sortMediaItems(items: List<LibraryMedia>, mode: String, ascending: Boolean): List<LibraryMedia> {
     return when (mode) {
-        SORT_DATE -> items.sortedWith(compareByDescending<LibraryMedia> { it.modified }.thenBy { it.name.lowercase() })
-        SORT_DURATION, SORT_LENGTH -> items.sortedWith(compareByDescending<LibraryMedia> { it.duration }.thenBy { it.name.lowercase() })
-        SORT_STATUS -> items.sortedWith(compareByDescending<LibraryMedia> { it.uri in playedUris }.thenBy { it.name.lowercase() })
-        SORT_SIZE -> items.sortedWith(compareByDescending<LibraryMedia> { it.size }.thenBy { it.name.lowercase() })
-        SORT_RESOLUTION -> items.sortedWith(compareByDescending<LibraryMedia> { it.width.toLong() * it.height.toLong() }.thenBy { it.name.lowercase() })
-        SORT_PATH -> items.sortedWith(compareBy<LibraryMedia> { it.folder.lowercase() }.thenBy { it.name.lowercase() })
-        SORT_TYPE -> items.sortedWith(compareBy<LibraryMedia> { it.mime.lowercase() }.thenBy { it.name.lowercase() })
-        else -> items.sortedBy { it.name.lowercase() }
+        SORT_DATE -> if (ascending) items.sortedWith(compareBy<LibraryMedia> { it.modified }.thenBy { it.name.lowercase() })
+            else items.sortedWith(compareByDescending<LibraryMedia> { it.modified }.thenBy { it.name.lowercase() })
+        SORT_LENGTH -> if (ascending) items.sortedWith(compareBy<LibraryMedia> { it.duration }.thenBy { it.name.lowercase() })
+            else items.sortedWith(compareByDescending<LibraryMedia> { it.duration }.thenBy { it.name.lowercase() })
+        else -> if (ascending) items.sortedBy { it.name.lowercase() } else items.sortedByDescending { it.name.lowercase() }
     }
 }
 
@@ -1127,7 +1114,7 @@ private fun ViewOptionTile(
     ) {
         Icon(icon, contentDescription = label, tint = if (selected) Accent else AppTheme.colors.text, modifier = Modifier.size(34.dp))
         Spacer(Modifier.height(4.dp))
-        Text(label, color = if (selected) Accent else AppTheme.colors.text, fontSize = 12.sp, maxLines = 1)
+        Text(label, color = if (selected) Accent else AppTheme.colors.text, fontSize = 12.sp, fontWeight = FontWeight.Light, maxLines = 1)
     }
 }
 
@@ -1136,6 +1123,7 @@ private fun ViewOptionsDialog(
     contentMode: String,
     layoutMode: String,
     sortMode: String,
+    sortAscending: Boolean,
     includeContentMode: Boolean = true,
     onContentMode: (String) -> Unit,
     onLayoutMode: (String) -> Unit,
@@ -1143,34 +1131,32 @@ private fun ViewOptionsDialog(
     onDismiss: () -> Unit
 ) {
     val contentOptions = listOf(
-        CONTENT_ALL_FOLDERS to Icons.Outlined.FolderOpen,
-        CONTENT_FILES to Icons.Outlined.Description,
-        CONTENT_FOLDERS to Icons.Outlined.Folder
+        CONTENT_FILES to Icons.Outlined.Description
     )
-    val layoutOptions = listOf(LAYOUT_LIST to Icons.Outlined.ViewList, LAYOUT_GRID to Icons.Outlined.GridView)
+    val layoutOptions = listOf(LAYOUT_LIST to Icons.Outlined.ViewList, LAYOUT_GRID to Icons.Outlined.GridView, LAYOUT_THUMBNAIL to Icons.Outlined.Image)
     val sortOptions = listOf(
         SORT_TITLE to Icons.Outlined.SortByAlpha,
         SORT_DATE to Icons.Outlined.CalendarMonth,
-        SORT_DURATION to Icons.Outlined.AccessTime,
-        SORT_STATUS to Icons.Outlined.PlaylistPlay,
-        SORT_LENGTH to Icons.Outlined.Timer,
-        SORT_SIZE to Icons.Outlined.Storage,
-        SORT_RESOLUTION to Icons.Outlined.HighQuality,
-        SORT_PATH to Icons.Outlined.Route,
-        SORT_TYPE to Icons.Outlined.VideoFile
+        SORT_LENGTH to Icons.Outlined.Timer
     )
+    val sortDirectionLabel = when (sortMode) {
+        SORT_TITLE -> if (sortAscending) "A>Z" else "Z>A"
+        SORT_DATE -> if (sortAscending) "旧" else "新"
+        SORT_LENGTH -> if (sortAscending) "短" else "长"
+        else -> ""
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成", color = Accent) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成", color = Accent, fontWeight = FontWeight.Light) } },
         containerColor = Panel,
         titleContentColor = AppTheme.colors.text,
         textContentColor = AppTheme.colors.text,
-        title = { Text("视图") },
+        title = { Text("视图", fontWeight = FontWeight.Light) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (includeContentMode) Column(Modifier.weight(3f)) {
-                        Text("视图模式", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    if (includeContentMode) Column(Modifier.weight(1f)) {
+                        Text("视图模式", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.Light)
                         Row(Modifier.fillMaxWidth()) {
                             contentOptions.forEach { (label, icon) ->
                                 ViewOptionTile(label, icon, contentMode == label, Modifier.weight(1f)) { onContentMode(label) }
@@ -1178,7 +1164,7 @@ private fun ViewOptionsDialog(
                         }
                     }
                     Column(Modifier.weight(if (includeContentMode) 2f else 1f)) {
-                        Text("布局", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text("布局", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.Light)
                         Row(Modifier.fillMaxWidth()) {
                             layoutOptions.forEach { (label, icon) ->
                                 ViewOptionTile(label, icon, layoutMode == label, Modifier.weight(1f)) { onLayoutMode(label) }
@@ -1187,13 +1173,14 @@ private fun ViewOptionsDialog(
                     }
                 }
                 HorizontalDivider(color = AppTheme.colors.border, modifier = Modifier.padding(vertical = 8.dp))
-                Text("排序", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                sortOptions.chunked(5).forEach { row ->
+                Text("排序", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.Light)
+                sortOptions.chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth()) {
                         row.forEach { (label, icon) ->
-                            ViewOptionTile(label, icon, sortMode == label, Modifier.weight(1f)) { onSortMode(label) }
+                            val displayLabel = if (sortMode == label) "$label $sortDirectionLabel" else label
+                            ViewOptionTile(displayLabel, icon, sortMode == label, Modifier.weight(1f)) { onSortMode(label) }
                         }
-                        repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -1223,9 +1210,10 @@ private fun FileSection(
     val thumbnailSelect = listPrefs.getBoolean("thumbnail_select", false)
     val newLabelDays = listPrefs.getInt("new_label_days", 0)
     var folderAction by remember { mutableStateOf<String?>(null) }
-    var contentMode by remember { mutableStateOf(excludedPrefs.getString("content_mode", CONTENT_ALL_FOLDERS) ?: CONTENT_ALL_FOLDERS) }
+    var contentMode by remember { mutableStateOf(excludedPrefs.getString("content_mode", CONTENT_FILES)?.takeIf { it == CONTENT_FILES } ?: CONTENT_FILES) }
     var layoutMode by remember { mutableStateOf(excludedPrefs.getString("view_mode", LAYOUT_LIST) ?: LAYOUT_LIST) }
-    var sortMode by remember { mutableStateOf(excludedPrefs.getString("sort_mode", SORT_TITLE) ?: SORT_TITLE) }
+    var sortMode by remember { mutableStateOf(excludedPrefs.getString("sort_mode", SORT_TITLE)?.takeIf { it == SORT_TITLE || it == SORT_DATE || it == SORT_LENGTH } ?: SORT_TITLE) }
+    var sortAscending by remember { mutableStateOf(excludedPrefs.getBoolean("sort_ascending", defaultSortAscending(sortMode))) }
     var showViewOptions by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showMoveDialog by remember { mutableStateOf(false) }
@@ -1236,7 +1224,7 @@ private fun FileSection(
         excludedPrefs.edit().putStringSet("expanded_folders", expandedFolders).apply()
     }
     BackHandler(enabled = selectedUris.isNotEmpty()) { selectedUris = emptySet() }
-    val grouped = remember(media, filter, hiddenFolders, searchText, assignmentVersion, contentMode, sortMode) {
+    val grouped = remember(media, filter, hiddenFolders, searchText, assignmentVersion, contentMode, sortMode, sortAscending) {
         val filtered = media.asSequence()
             .filter { item -> item.folder !in hiddenFolders }
             .filter { item -> searchText.isBlank() || item.name.contains(searchText.trim(), ignoreCase = true) }
@@ -1251,10 +1239,10 @@ private fun FileSection(
             }
             .toList()
         if (contentMode == CONTENT_FILES) {
-            mapOf("" to sortMediaItems(filtered, sortMode, context))
+            mapOf("" to sortMediaItems(filtered, sortMode, sortAscending))
         } else {
             filtered.groupBy { it.folder }
-                .mapValues { (_, items) -> sortMediaItems(items, sortMode, context) }
+                .mapValues { (_, items) -> sortMediaItems(items, sortMode, sortAscending) }
                 .toSortedMap()
         }
     }
@@ -1499,9 +1487,14 @@ private fun FileSection(
             contentMode = contentMode,
             layoutMode = layoutMode,
             sortMode = sortMode,
+            sortAscending = sortAscending,
             onContentMode = { value -> contentMode = value; excludedPrefs.edit().putString("content_mode", value).apply() },
             onLayoutMode = { value -> layoutMode = value; excludedPrefs.edit().putString("view_mode", value).apply() },
-            onSortMode = { value -> sortMode = value; excludedPrefs.edit().putString("sort_mode", value).apply() },
+            onSortMode = { value ->
+                if (value == sortMode) sortAscending = !sortAscending
+                else { sortMode = value; sortAscending = defaultSortAscending(value) }
+                excludedPrefs.edit().putString("sort_mode", sortMode).putBoolean("sort_ascending", sortAscending).apply()
+            },
             onDismiss = { showViewOptions = false }
         )
     }
@@ -1528,13 +1521,14 @@ private fun CategoryScreen(
     val thumbnailSelect = listPrefs.getBoolean("thumbnail_select", false)
     val newLabelDays = listPrefs.getInt("new_label_days", 0)
     var layoutMode by remember { mutableStateOf(libraryPrefs.getString("view_mode", LAYOUT_LIST) ?: LAYOUT_LIST) }
-    var sortMode by remember { mutableStateOf(libraryPrefs.getString("sort_mode", SORT_TITLE) ?: SORT_TITLE) }
+    var sortMode by remember { mutableStateOf(libraryPrefs.getString("sort_mode", SORT_TITLE)?.takeIf { it == SORT_TITLE || it == SORT_DATE || it == SORT_LENGTH } ?: SORT_TITLE) }
+    var sortAscending by remember { mutableStateOf(libraryPrefs.getBoolean("sort_ascending", defaultSortAscending(sortMode))) }
     var showViewOptions by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<LibraryMedia?>(null) }
     BackHandler(enabled = selectedUris.isNotEmpty()) { selectedUris = emptySet() }
-    val items = remember(media, filter, assignmentVersion, sortMode) {
+    val items = remember(media, filter, assignmentVersion, sortMode, sortAscending) {
         sortMediaItems(media.filter { item ->
             if (filter in customCategories) filter in (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet())
             else if (filter == "待整理") (assignmentPrefs.getStringSet(item.uri, emptySet()) ?: emptySet()).isEmpty()
@@ -1545,7 +1539,7 @@ private fun CategoryScreen(
                 "电视剧" -> classifyMedia(item) == "电视剧"
                 else -> true
             }
-        }, sortMode, context)
+        }, sortMode, sortAscending)
     }
     // 分类页也记位置（按分类分开存；网格模式一行 3 个，行数要折算）
     val catListState = rememberLazyListState()
@@ -1715,10 +1709,15 @@ private fun CategoryScreen(
             contentMode = CONTENT_FILES,
             layoutMode = layoutMode,
             sortMode = sortMode,
+            sortAscending = sortAscending,
             includeContentMode = false,
             onContentMode = {},
             onLayoutMode = { value -> layoutMode = value; libraryPrefs.edit().putString("view_mode", value).apply() },
-            onSortMode = { value -> sortMode = value; libraryPrefs.edit().putString("sort_mode", value).apply() },
+            onSortMode = { value ->
+                if (value == sortMode) sortAscending = !sortAscending
+                else { sortMode = value; sortAscending = defaultSortAscending(value) }
+                libraryPrefs.edit().putString("sort_mode", sortMode).putBoolean("sort_ascending", sortAscending).apply()
+            },
             onDismiss = { showViewOptions = false }
         )
     }
