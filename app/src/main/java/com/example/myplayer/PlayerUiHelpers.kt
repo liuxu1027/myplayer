@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.SurfaceView
 import android.media.AudioManager
@@ -143,9 +144,40 @@ fun AdvChipRow(options: List<Pair<String, String>>, current: String, onPick: (St
 // 开关行：✓/□ + 文字，点击切换
 @Composable
 fun AdvToggleRow(checked: Boolean, label: String, onToggle: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 10.dp)) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 6.dp)) {
         Text(if (checked) "✓ $label" else "□ $label", color = Color.White)
     }
+}
+
+// 细线滑块：2dp 细轨道 + 14dp 小圆点滑块，整体 28dp 高（默认 Slider 约 48dp，又粗又占地方）；
+// 画面与字幕弹窗里的滑块都用它，声音弹窗和主进度条不动
+@Composable
+fun ThinSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.height(28.dp),
+        valueRange = valueRange,
+        onValueChangeFinished = onValueChangeFinished,
+        thumb = {
+            Box(Modifier.size(14.dp).background(PlayerAccent, CircleShape))
+        },
+        track = { sliderState ->
+            val fraction = if (sliderState.valueRange.endInclusive > sliderState.valueRange.start) {
+                ((sliderState.value - sliderState.valueRange.start) / (sliderState.valueRange.endInclusive - sliderState.valueRange.start)).coerceIn(0f, 1f)
+            } else 0f
+            Box(Modifier.fillMaxWidth().height(2.dp)) {
+                Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .25f), RoundedCornerShape(1.dp)))
+                Box(Modifier.fillMaxWidth(fraction).height(2.dp).background(PlayerAccent, RoundedCornerShape(1.dp)))
+            }
+        }
+    )
 }
 
 // 截屏命名模板：%f=视频名（不含扩展名），%w=宽，%h=高，%t=时间戳；留空用默认 MyPlayer_时间戳
@@ -254,3 +286,50 @@ fun findBestSubtitleMatch(files: List<SubtitleFile>, videoBaseName: String): Sub
     val first = sortSubtitleFiles(files, videoBaseName).firstOrNull() ?: return null
     return if (subtitleMatchRank(first.name, videoBaseName) < 2) first else null
 }
+
+// 从 MainActivity.kt 移过来（腾空间，逻辑不变）：扫库 + 播放记录读写
+fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
+    val result = mutableListOf<LibraryMedia>()
+    val collection = MediaStore.Files.getContentUri("external")
+    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_MODIFIED)
+    val selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=? OR " + MediaStore.Files.FileColumns.MEDIA_TYPE + "=?"
+    val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO.toString())
+    runCatching {
+        context.contentResolver.query(collection, projection, selection, args, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            val pathCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            val durationCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
+            val modifiedCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val name = cursor.getString(nameCol) ?: "未命名媒体"
+                val mime = cursor.getString(mimeCol) ?: ""
+                val folder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
+                val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                val modified = if (modifiedCol >= 0) cursor.getLong(modifiedCol) else 0L
+                val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val mediaType = cursor.getInt(mediaTypeCol)
+                val mediaCollection = when (mediaType) {
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    else -> null
+                }
+                if (mediaCollection != null) {
+                    val uri = android.content.ContentUris.withAppendedId(mediaCollection, id).toString()
+                    result.add(LibraryMedia(uri, name, folder, mime, duration, modified))
+                }
+            }
+        }
+    }
+    return result
+}
+
+fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float>> = runCatching {
+    val array = org.json.JSONArray(raw ?: "[]")
+    (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { Triple(it.optString("uri"), it.optString("name"), it.optDouble("position", 0.0).toFloat()) } }.filter { it.first.isNotBlank() }
+}.getOrDefault(emptyList())
+
+fun writePlaybackHistory(items: List<Triple<String, String, Float>>): String = org.json.JSONArray().apply { items.forEach { put(org.json.JSONObject().put("uri", it.first).put("name", it.second).put("position", it.third.toDouble())) } }.toString()
+
