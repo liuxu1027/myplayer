@@ -95,6 +95,10 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    // 文件页/底部导航的线条图标（Outlined）：Folder、FolderOpen、MusicNote、PlayCircle、
+    // Public、Language 只在 extended 里，core 里只有 Home/Settings/Search/PlayArrow 等常用项
+    //（已核对官方 Icons.Outlined API 文档）。版本由 compose-bom 管理。
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     // 字幕文件夹用 DocumentFile.fromTreeUri 列文件（选字幕窗口/同名自动加载）
