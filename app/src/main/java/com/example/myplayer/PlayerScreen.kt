@@ -685,8 +685,9 @@ fun PlayerScreen(
                         .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
                 }
             }
-            // keep-open=yes 时播到结尾不发 END_FILE 事件，改看 eof-reached 属性翻边（和 onEofReached 里的切歌逻辑一样）
-            val eof = player.numericProperty("eof-reached") > 0.0
+            // keep-open=yes 时播到结尾不发 END_FILE 事件，改看 eof-reached 属性翻边（和 onEofReached 里的切歌逻辑一样）；
+            // eof-reached 是开关型属性，按字符串读 yes/no，按数字读 mpv 返回错误，翻边永远触发不了
+            val eof = player.stringProperty("eof-reached") == "yes"
             if (eof && !wasEof) {
                 playing = false
                 eofNotice = true
