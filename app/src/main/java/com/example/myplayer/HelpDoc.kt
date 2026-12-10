@@ -221,18 +221,18 @@ fun HelpDocPage(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
     Column(
         modifier
             .fillMaxSize()
-            .background(Color(0xFF0B1016))
+            .background(Bg)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         Row(Modifier.fillMaxWidth().clickable { onBack() }.padding(vertical = 8.dp)) {
             Text("‹ 返回", color = PlayerAccent, fontSize = 15.sp)
         }
-        Text("帮助文档", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text("帮助文档", color = AppTheme.colors.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
-        Text("画面设置 / 高级画面设置 / mpv.conf 逐项说明", color = Color.White.copy(alpha = .6f), fontSize = 13.sp)
+        Text("画面设置 / 高级画面设置 / mpv.conf 逐项说明", color = AppTheme.colors.text.copy(alpha = .6f), fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
-        Text("点标题展开，再点收起", color = Color.White.copy(alpha = .45f), fontSize = 12.sp)
+        Text("点标题展开，再点收起", color = AppTheme.colors.text.copy(alpha = .45f), fontSize = 12.sp)
         Spacer(Modifier.height(12.dp))
         helpSections.forEachIndexed { index, section ->
             val isExpanded = expanded[index] == true
@@ -242,7 +242,7 @@ fun HelpDocPage(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
             ) {
                 Text(
                     section.title,
-                    color = Color.White,
+                    color = AppTheme.colors.text,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
@@ -250,10 +250,10 @@ fun HelpDocPage(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
                 Text(if (isExpanded) "⌄" else "›", color = PlayerAccent, fontSize = 22.sp)
             }
             if (isExpanded) {
-                Text(section.body, color = Color.White.copy(alpha = .85f), fontSize = 14.sp, lineHeight = 21.sp)
+                Text(section.body, color = AppTheme.colors.text.copy(alpha = .85f), fontSize = 14.sp, lineHeight = 21.sp)
                 Spacer(Modifier.height(12.dp))
             }
-            HorizontalDivider(color = Color.White.copy(alpha = .08f))
+            HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .08f))
         }
     }
 }
