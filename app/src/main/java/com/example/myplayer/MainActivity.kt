@@ -387,6 +387,10 @@ private fun MyPlayerApp(initialUri: String?) {
             showLauncherIconDialog = true
         } else if (setting == "列表") {
             settingsPage = "list"
+        } else if (setting == "帮助文档") {
+            // 帮助文档页挂在“设置”标签下，首页“专业播放”点进来要先切过去
+            settingsPage = "helpdoc"
+            selectedTab = "设置"
         } else {
             selectedSetting = setting
         }
@@ -512,6 +516,10 @@ private fun MyPlayerApp(initialUri: String?) {
                         onRemove = { selected -> selected.forEach { folder -> removeFolder(folder) } },
                         onAdd = { folderPicker.launch(null) },
                         onRefresh = { refreshLibrary() }
+                    )
+                    "helpdoc" -> HelpDocPage(
+                        modifier = Modifier.padding(padding),
+                        onBack = { settingsPage = "main" }
                     )
                     else -> SettingsSection(
                         modifier = Modifier.padding(padding),
@@ -869,18 +877,20 @@ private fun HomeScreen(
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(horizontal = 16.dp)
         ) {
-            listOf(
+            val proItems = listOf(
                 Triple("◈", "硬件 / 软件解码", "解码方式"),
                 Triple("▤", "字幕设置", "字幕设置"),
                 Triple("◷", "播放速度", "播放速度"),
-                Triple("⌘", "mpv.conf 高级参数", "高级设置")
-            ).forEachIndexed { index, item ->
+                Triple("⌘", "mpv.conf 高级参数", "高级设置"),
+                Triple("?", "帮助文档", "帮助文档")
+            )
+            proItems.forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth().clickable { onOpenSetting(item.third) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.first, color = Accent, fontSize = 17.sp, modifier = Modifier.width(34.dp))
                     Text(item.second, color = Color(0xFFD9E1E8), fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("›", color = Muted, fontSize = 22.sp)
                 }
-                if (index != 3) HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                if (index != proItems.lastIndex) HorizontalDivider(color = Color.White.copy(alpha = .06f))
             }
         }
     }
