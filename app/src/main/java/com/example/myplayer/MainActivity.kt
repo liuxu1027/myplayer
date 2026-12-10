@@ -1131,7 +1131,8 @@ private fun ViewOptionsDialog(
     onDismiss: () -> Unit
 ) {
     val contentOptions = listOf(
-        CONTENT_FILES to Icons.Outlined.Description
+        CONTENT_FILES to Icons.Outlined.Description,
+        CONTENT_FOLDERS to Icons.Outlined.Folder
     )
     val layoutOptions = listOf(LAYOUT_LIST to Icons.Outlined.ViewList, LAYOUT_GRID to Icons.Outlined.GridView, LAYOUT_THUMBNAIL to Icons.Outlined.Image)
     val sortOptions = listOf(
@@ -1155,7 +1156,7 @@ private fun ViewOptionsDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (includeContentMode) Column(Modifier.weight(1f)) {
+                    if (includeContentMode) Column(Modifier.weight(2f)) {
                         Text("视图模式", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.Light)
                         Row(Modifier.fillMaxWidth()) {
                             contentOptions.forEach { (label, icon) ->
@@ -1163,7 +1164,7 @@ private fun ViewOptionsDialog(
                             }
                         }
                     }
-                    Column(Modifier.weight(if (includeContentMode) 2f else 1f)) {
+                    Column(Modifier.weight(if (includeContentMode) 3f else 1f)) {
                         Text("布局", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.Light)
                         Row(Modifier.fillMaxWidth()) {
                             layoutOptions.forEach { (label, icon) ->
@@ -1210,7 +1211,7 @@ private fun FileSection(
     val thumbnailSelect = listPrefs.getBoolean("thumbnail_select", false)
     val newLabelDays = listPrefs.getInt("new_label_days", 0)
     var folderAction by remember { mutableStateOf<String?>(null) }
-    var contentMode by remember { mutableStateOf(excludedPrefs.getString("content_mode", CONTENT_FILES)?.takeIf { it == CONTENT_FILES } ?: CONTENT_FILES) }
+    var contentMode by remember { mutableStateOf(excludedPrefs.getString("content_mode", CONTENT_FILES)?.takeIf { it == CONTENT_FILES || it == CONTENT_FOLDERS } ?: CONTENT_FILES) }
     var layoutMode by remember { mutableStateOf(excludedPrefs.getString("view_mode", LAYOUT_LIST) ?: LAYOUT_LIST) }
     var sortMode by remember { mutableStateOf(excludedPrefs.getString("sort_mode", SORT_TITLE)?.takeIf { it == SORT_TITLE || it == SORT_DATE || it == SORT_LENGTH } ?: SORT_TITLE) }
     var sortAscending by remember { mutableStateOf(excludedPrefs.getBoolean("sort_ascending", defaultSortAscending(sortMode))) }
@@ -1362,7 +1363,7 @@ private fun FileSection(
                             Text("${folderItems.size} 项", color = Muted, fontSize = 11.sp)
                         }
                     }
-                    if (contentMode != CONTENT_FOLDERS && (contentMode == CONTENT_FILES || folder in expandedFolders)) {
+                    if (contentMode == CONTENT_FILES || folder in expandedFolders) {
                         val toggleSelect = { item: LibraryMedia ->
                             selectedUris = if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri
                         }
