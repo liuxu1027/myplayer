@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -25,6 +26,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
@@ -38,20 +48,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Bg = Color(0xFF0B1016)
-private val Panel = Color(0xFF151D26)
-private val PanelSoft = Color(0xFF1C2732)
-private val Accent = Color(0xFF83DCCB)
-private val Muted = Color(0xFF9AA8B5)
 data class LibraryMedia(val uri: String, val name: String, val folder: String, val mime: String, val duration: Long, val modified: Long = 0L)
 
 // Round-2：按文件名与时长自动分类（海报、文件页筛选、分类直达页共用）
@@ -66,7 +68,7 @@ private fun classifyMedia(item: LibraryMedia): String {
 class MainActivity : ComponentActivity() {
     var playerActive by mutableStateOf(false)
     var pipMode by mutableStateOf(false)
-    // 后台播放开着时按 Home 不进画中画，只让音频在后台继续（PlayerScreen 经 onBackgroundAudioChanged 上报）
+    // 后台播放开着时按 Home 不进画中画，只让音频在后台继续
     var backgroundAudioActive by mutableStateOf(false)
     var pendingPlayUri by mutableStateOf<String?>(null)
     var pipAspectRatio by mutableStateOf(android.util.Rational(16, 9))
@@ -133,30 +135,49 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val incoming = intent?.dataString
+        val appContext = this
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Accent,
-                    background = Bg,
-                    surface = Panel,
-                    onBackground = Color.White,
-                    onSurface = Color.White
-                )
-            ) {
-                MyPlayerApp(initialUri = incoming)
+            // 主题：读 player_settings 的 app_theme（dark/light），切换时整棵树重组
+            var themeMode by remember { mutableStateOf(readThemeMode(appContext)) }
+            val themeColors = if (themeMode == THEME_LIGHT) LightThemeColors else DarkThemeColors
+            CompositionLocalProvider(LocalThemeColors provides themeColors) {
+                MaterialTheme(
+                    colorScheme = if (themeMode == THEME_LIGHT) lightColorScheme(
+                        primary = themeColors.accent,
+                        background = themeColors.bg,
+                        surface = themeColors.panel,
+                        onBackground = themeColors.text,
+                        onSurface = themeColors.text
+                    ) else darkColorScheme(
+                        primary = themeColors.accent,
+                        background = themeColors.bg,
+                        surface = themeColors.panel,
+                        onBackground = themeColors.text,
+                        onSurface = themeColors.text
+                    )
+                ) {
+                    MyPlayerApp(
+                        initialUri = incoming,
+                        themeMode = themeMode,
+                        onThemeChange = { newMode ->
+                            themeMode = newMode
+                            appContext.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).edit().putString(THEME_PREF_KEY, newMode).apply()
+                        }
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MyPlayerApp(initialUri: String?) {
+private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf("首页") }
     var currentUri by remember { mutableStateOf(initialUri) }
     var resumePositionMs by remember { mutableLongStateOf(0L) }
-    // 当前播放队列：默认（null）是 library 里的视频（已滤掉隐藏空间）；从隐藏空间播放时传入私密视频列表，下一曲不出隐藏空间
+    // 当前播放队列：默认（null）是 library 里的视频；隐藏空间播放时传私密视频列表
     var currentQueue by remember { mutableStateOf<List<String>?>(null) }
     fun playUri(uri: String, positionMs: Long = 0L, queue: List<String>? = null) {
         resumePositionMs = positionMs
@@ -173,7 +194,7 @@ private fun MyPlayerApp(initialUri: String?) {
     var requestedMediaFilter by remember { mutableStateOf("全部") }
     SideEffect { (context as? MainActivity)?.playerActive = currentUri != null }
     var library by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
-    // 列表设置（设置 → 列表）：文件夹显隐存在 media_library 里，与文件页“排除此文件夹”共用 excluded_folders
+    // 列表设置：文件夹显隐存在 media_library，与文件页“排除此文件夹”共用 excluded_folders
     val libraryPrefs = remember { context.getSharedPreferences("media_library", android.content.Context.MODE_PRIVATE) }
     var allLibrary by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var hiddenFolders by remember { mutableStateOf(libraryPrefs.getStringSet("excluded_folders", emptySet())?.toSet() ?: emptySet()) }
@@ -428,17 +449,23 @@ private fun MyPlayerApp(initialUri: String?) {
             containerColor = Bg,
             bottomBar = {
                 NavigationBar(
-                    containerColor = Color(0xFF101820),
-                    contentColor = Color.White
+                    containerColor = Panel,
+                    contentColor = AppTheme.colors.text
                 ) {
                     listOf("首页", "文件", "网络", "设置").forEach { tab ->
                         NavigationBarItem(
                             selected = selectedTab == tab,
                             onClick = { selectedTab = tab; if (tab != "设置") settingsPage = "main" },
                             icon = {
-                                Text(
-                                    when (tab) { "首页" -> "⌂"; "文件" -> "▤"; "网络" -> "↗"; else -> "⚙" },
-                                    fontSize = 20.sp
+                                Icon(
+                                    imageVector = when (tab) {
+                                        "首页" -> Icons.Outlined.Home
+                                        "文件" -> Icons.Outlined.Folder
+                                        "网络" -> Icons.Outlined.Public
+                                        else -> Icons.Outlined.Settings
+                                    },
+                                    contentDescription = tab,
+                                    modifier = Modifier.size(24.dp)
                                 )
                             },
                             label = { Text(tab) },
@@ -549,15 +576,18 @@ private fun MyPlayerApp(initialUri: String?) {
         val choices = when (setting) {
             "解码方式" -> listOf("自动" to "auto-safe", "硬件解码" to "mediacodec-copy", "软件解码" to "no")
             "字幕设置" -> listOf("较小" to "0.8", "标准" to "1.0", "较大" to "1.3", "特大" to "1.6")
+            "主题" -> listOf("深色" to THEME_DARK, "浅色线条" to THEME_LIGHT)
             else -> listOf("自动画面比例" to "no", "强制 16:9" to "16:9", "强制 4:3" to "4:3")
         }
         val prefKey = when (setting) {
             "解码方式" -> "hwdec"
             "字幕设置" -> "sub-scale"
+            "主题" -> THEME_PREF_KEY
             else -> "video-aspect-override"
         }
         val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
-        val current = prefs.getString(prefKey, null)
+        // 主题当前值读内存里的 themeMode（和 prefs 同步），切了立刻重组整棵树
+        val current = if (setting == "主题") themeMode else prefs.getString(prefKey, null)
         AlertDialog(
             onDismissRequest = { selectedSetting = null },
             title = { Text(setting) },
@@ -566,24 +596,26 @@ private fun MyPlayerApp(initialUri: String?) {
                     choices.forEach { choice ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
-                                prefs.edit().putString(prefKey, choice.second).apply()
+                                if (setting == "主题") onThemeChange(choice.second)
+                                else prefs.edit().putString(prefKey, choice.second).apply()
                                 selectedSetting = null
                             }.padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(selected = current == choice.second, onClick = {
-                                prefs.edit().putString(prefKey, choice.second).apply()
+                                if (setting == "主题") onThemeChange(choice.second)
+                                else prefs.edit().putString(prefKey, choice.second).apply()
                                 selectedSetting = null
                             })
                             Spacer(Modifier.width(8.dp))
-                            Text(choice.first, color = Color.White)
+                            Text(choice.first, color = AppTheme.colors.text)
                         }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { selectedSetting = null }) { Text("完成") } },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -608,7 +640,7 @@ private fun MyPlayerApp(initialUri: String?) {
                                 showLauncherIconDialog = false
                             })
                             Spacer(Modifier.width(8.dp))
-                            Text(choice.first, color = Color.White)
+                            Text(choice.first, color = AppTheme.colors.text)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -617,7 +649,7 @@ private fun MyPlayerApp(initialUri: String?) {
             },
             confirmButton = { TextButton(onClick = { showLauncherIconDialog = false }) { Text("完成") } },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -657,7 +689,7 @@ private fun MyPlayerApp(initialUri: String?) {
                 TextButton(onClick = { showUrlDialog = false; urlError = null }) { Text("取消") }
             },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -691,7 +723,7 @@ private fun MyPlayerApp(initialUri: String?) {
                 TextButton(onClick = { showMpvConfEditor = false }) { Text("取消") }
             },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -702,7 +734,7 @@ private fun MyPlayerApp(initialUri: String?) {
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { mpvConfMessage = null }) { Text("确定") } },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -713,7 +745,7 @@ private fun MyPlayerApp(initialUri: String?) {
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { fileOpMessage = null }) { Text("确定") } },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -755,7 +787,7 @@ private fun HomeScreen(
     var deleteSpace by remember { mutableStateOf<String?>(null) }
     var spaceName by remember { mutableStateOf("") }
     var history by remember { mutableStateOf(readPlaybackHistory(recentPrefs.getString("items", "[]"))) }
-    // 继续播放：优先用单条最近记录（播放中每 5 秒更新，最及时）；没有时用播放记录里的最新一条
+    // 继续播放：优先用单条最近记录（每 5 秒更新）；没有时用记录里的最新一条
     // 隐藏空间的影片不出现在首页：最近播放是私密影片时，顺延到最新一条非私密记录
     val lastPlayed: Triple<String, String, Float>? = if (recentUri != null && recentUri !in privateUris) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.filter { it.first !in privateUris }.firstOrNull()
     var showHistory by remember { mutableStateOf(false) }
@@ -784,7 +816,7 @@ private fun HomeScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("MyPlayer", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+                Text("MyPlayer", color = AppTheme.colors.text, fontSize = 29.sp, fontWeight = FontWeight.Bold)
                 Text("让每一部影片，都有自己的空间", color = Muted, fontSize = 12.sp)
             }
             Image(
@@ -798,18 +830,22 @@ private fun HomeScreen(
         Spacer(Modifier.height(26.dp))
         if (showLocalHistory) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("继续播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("继续播放", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text("播放记录  ›", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { history = readPlaybackHistory(recentPrefs.getString("items", "[]")); showHistory = true }.padding(6.dp))
         }
         Spacer(Modifier.height(12.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF263C48), Color(0xFF18232D), Panel)))
+                .background(
+                    if (AppTheme.isLight) Brush.linearGradient(listOf(AppTheme.colors.panel, AppTheme.colors.panelSoft))
+                    else Brush.linearGradient(listOf(Color(0xFF263C48), Color(0xFF18232D), Panel))
+                )
+                .border(1.dp, AppTheme.colors.border, RoundedCornerShape(22.dp))
                 .combinedClickable(
                     onClick = {
                         if (lastPlayed != null) onPlayHistory(lastPlayed.first, (lastPlayed.third * 1000).toLong())
                         else {
-                            // 没有播放记录也不跳文件管理器：随机播一部（优先视频；媒体库为空才打开文件选择器）
+                            // 没有播放记录也不跳文件管理器：随机播一部（优先视频）
                             val pool = library.filter { it.mime.startsWith("video/") }.ifEmpty { library }
                             val pick = pool.randomOrNull()
                             if (pick != null) onPlayHistory(pick.uri, 0L) else onOpenLocal()
@@ -822,13 +858,13 @@ private fun HomeScreen(
             if (lastPlayed != null) VideoThumbnail(lastPlayed.first, true, Modifier.width(104.dp).height(126.dp).clip(RoundedCornerShape(14.dp))) else PosterArt("RECENT", Modifier.width(104.dp).height(126.dp), 0)
             Spacer(Modifier.width(15.dp))
             Column(Modifier.weight(1f)) {
-                Text(lastPlayed?.second ?: "媒体库尚未建立", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(lastPlayed?.second ?: "媒体库尚未建立", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
                 Text(if (lastPlayed != null) "上次播放至 ${formatMediaDuration((lastPlayed.third * 1000).toLong())}，点击继续播放。" else "还没有播放记录，点击随机播放一部。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(14.dp))
                 val lastDurationMs = library.firstOrNull { it.uri == lastPlayed?.first }?.duration ?: (recentPrefs.getFloat("duration", 0f) * 1000).toLong()
                 val progress = if (lastPlayed != null && lastDurationMs > 0L) ((lastPlayed.third * 1000).toLong() / lastDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = .14f))) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(8.dp)).background(AppTheme.colors.text.copy(alpha = .14f))) {
                     Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(Accent))
                 }
                 Spacer(Modifier.height(12.dp))
@@ -839,7 +875,7 @@ private fun HomeScreen(
             Spacer(Modifier.height(26.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("媒体空间", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("媒体空间", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text("探索你的影片", color = Muted, fontSize = 11.sp)
         }
         Spacer(Modifier.height(12.dp))
@@ -866,16 +902,16 @@ private fun HomeScreen(
                     color = Color.Transparent,
                     border = androidx.compose.foundation.BorderStroke(1.dp, Muted.copy(alpha = 0.5f))
                 ) {
-                    Text(name, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    Text(name, color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
         }
 
         Spacer(Modifier.height(25.dp))
-        Text("专业播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        Text("专业播放", color = AppTheme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(horizontal = 16.dp)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp)
         ) {
             val proItems = listOf(
                 Triple("◈", "硬件 / 软件解码", "解码方式"),
@@ -887,10 +923,10 @@ private fun HomeScreen(
             proItems.forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth().clickable { onOpenSetting(item.third) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.first, color = Accent, fontSize = 17.sp, modifier = Modifier.width(34.dp))
-                    Text(item.second, color = Color(0xFFD9E1E8), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(item.second, color = AppTheme.colors.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("›", color = Muted, fontSize = 22.sp)
                 }
-                if (index != proItems.lastIndex) HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                if (index != proItems.lastIndex) HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
             }
         }
     }
@@ -902,9 +938,9 @@ private fun HomeScreen(
                     Column(Modifier.weight(1f).combinedClickable(
                         onClick = { showHistory = false; onPlayHistory(item.first, (item.third * 1000).toLong()) },
                         onLongClick = { library.firstOrNull { it.uri == item.first }?.let { actionTarget = it } }
-                    )) { Text(item.second, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.third * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
+                    )) { Text(item.second, color = AppTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.third * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
                     Text("×", color = Color(0xFFFF8888), fontSize = 22.sp, modifier = Modifier.clickable { history = history.filterNot { it.first == item.first }; recentPrefs.edit().putString("items", writePlaybackHistory(history)).apply(); if (recentUri == item.first) { recentPrefs.edit().remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f } }.padding(10.dp))
-                }; HorizontalDivider(color = Color.White.copy(alpha = .07f)) }
+                }; HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .07f)) }
             } }, confirmButton = { TextButton(onClick = { history = emptyList(); recentPrefs.edit().putString("items", "[]").remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f }) { Text("清空记录") } }, dismissButton = { TextButton(onClick = { showHistory = false }) { Text("关闭") } }, containerColor = Panel)
     }
     deleteSpace?.let { name ->
@@ -931,7 +967,7 @@ private fun HomeScreen(
             confirmButton = { TextButton(onClick = { renameSpace = name; renameSpaceName = name; spaceAction = null }) { Text("重命名") } },
             dismissButton = { Row { TextButton(onClick = { deleteSpace = name; spaceAction = null }) { Text("删除", color = Color(0xFFFF7777)) }; TextButton(onClick = { spaceAction = null }) { Text("取消") } } },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -951,7 +987,7 @@ private fun HomeScreen(
             }) { Text("确定") } },
             dismissButton = { TextButton(onClick = { renameSpace = null }) { Text("取消") } },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -991,7 +1027,7 @@ private fun HomeScreen(
             title = { Text("隐藏菜单") },
             text = {
                 Column {
-                    Row(Modifier.fillMaxWidth().clickable { showHiddenMenu = false; pinMode = if (readPinHash(context) == null) "setup" else "verify" }.padding(vertical = 12.dp)) { Text("隐藏空间", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { showHiddenMenu = false; pinMode = if (readPinHash(context) == null) "setup" else "verify" }.padding(vertical = 12.dp)) { Text("隐藏空间", color = AppTheme.colors.text) }
                     Text("双击首页右上角图标打开", color = Muted, fontSize = 11.sp)
                 }
             },
@@ -1020,39 +1056,6 @@ private fun HomeScreen(
     }
 }
 
-
-@Composable
-private fun PosterItem(label: String, title: String, variant: Int, count: Int, thumbUri: String? = null, onClick: () -> Unit) {
-    Column(Modifier.width(142.dp).clickable { onClick() }) {
-        if (thumbUri != null) {
-            // Round-2：海报封面轮番/随机切换内容缩略图
-            VideoThumbnail(uri = thumbUri, isVideo = true, modifier = Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(16.dp)))
-        } else {
-            PosterArt(label, Modifier.fillMaxWidth().height(178.dp), variant)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Text("共 ${count} 部影片", color = Muted, fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun PosterArt(label: String, modifier: Modifier, variant: Int) {
-    val palettes = listOf(
-        listOf(Color(0xFF456B70), Color(0xFF172D3A), Color(0xFF101820)),
-        listOf(Color(0xFF8A7058), Color(0xFF3A3540), Color(0xFF171B24)),
-        listOf(Color(0xFF526B80), Color(0xFF26384B), Color(0xFF111923))
-    )
-    Box(
-        modifier.clip(RoundedCornerShape(16.dp))
-            .background(Brush.linearGradient(palettes[variant % palettes.size])),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(.48f).align(Alignment.BottomCenter)
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .42f)))))
-        Text(label, color = Color.White.copy(alpha = .88f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-    }
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1107,7 +1110,7 @@ private fun FileSection(
     // Round-2：记住列表位置（滚动索引+偏移持久化，返回时恢复；索引按当前总行数夹紧）
     val totalRows = grouped.size + visibleCount
     val listState = rememberLazyListState()
-    // 位置恢复：列表有内容后再跳一次（只一次），比创建时取初值可靠——创建时媒体可能还没加载完，总行数是 0 会把索引夹成 0，位置就丢了
+    // 位置恢复：列表有内容后再跳一次（只一次）；创建时媒体可能还没加载完
     var scrollRestored by remember { mutableStateOf(false) }
     LaunchedEffect(totalRows, expandedFolders) {
         if (!scrollRestored && totalRows > 0) {
@@ -1156,7 +1159,7 @@ private fun FileSection(
     Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("媒体文件", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text("媒体文件", color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 Text(status, color = Muted, fontSize = 11.sp)
             }
             Text("视图：$viewMode", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable {
@@ -1166,7 +1169,7 @@ private fun FileSection(
             Text("扫描", color = Accent, modifier = Modifier.clickable { onScan() }.padding(10.dp))
             Text("＋", color = Accent, fontSize = 23.sp, modifier = Modifier.clickable { onPick() }.padding(8.dp))
         }
-        OutlinedTextField(value = searchText, onValueChange = { searchText = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, placeholder = { Text("搜索媒体名称") }, leadingIcon = { Text("⌕") })
+        OutlinedTextField(value = searchText, onValueChange = { searchText = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true, placeholder = { Text("搜索媒体名称") }, leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "搜索", tint = Muted) })
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1192,7 +1195,7 @@ private fun FileSection(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(if (media.isEmpty()) "尚未发现媒体文件" else "此分类没有媒体文件", color = Color.White, fontSize = 18.sp)
+                Text(if (media.isEmpty()) "尚未发现媒体文件" else "此分类没有媒体文件", color = AppTheme.colors.text, fontSize = 18.sp)
                 Text("允许访问媒体后会自动扫描设备中的视频和音频。", color = Muted, fontSize = 12.sp)
                 Button(onClick = onScan) { Text("重新扫描") }
                 TextButton(onClick = onPick) { Text("从文件管理器添加") }
@@ -1209,9 +1212,16 @@ private fun FileSection(
                             Modifier.fillMaxWidth().combinedClickable(onClick = { expandedFolders = if (folder in expandedFolders) expandedFolders - folder else expandedFolders + folder }, onLongClick = { folderAction = folder }).padding(top = 14.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(if (folder in expandedFolders) "📂" else "📁", color = Accent, fontSize = 25.sp, modifier = Modifier.width(36.dp))
+                            Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (folder in expandedFolders) Icons.Outlined.FolderOpen else Icons.Outlined.Folder,
+                                    contentDescription = folder,
+                                    tint = Accent,
+                                    modifier = Modifier.size(25.dp)
+                                )
+                            }
                             Spacer(Modifier.width(8.dp))
-                            Text(folder, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(folder, color = AppTheme.colors.text, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${folderItems.size} 项", color = Muted, fontSize = 11.sp)
                         }
                     }
@@ -1235,14 +1245,14 @@ private fun FileSection(
                                             Column(
                                                 Modifier.weight(1f)
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                                                    .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                                                     .combinedClickable(onClick = { itemClick(item) }, onLongClick = { itemLongClick(item) })
                                                     .padding(8.dp)
                                             ) {
                                                 VideoThumbnail(uri = item.uri, isVideo = item.mime.startsWith("video/"), modifier = Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(8.dp)).combinedClickable(onClick = { thumbClick(item) }, onLongClick = { itemLongClick(item) }))
                                                 Spacer(Modifier.height(6.dp))
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(item.name, color = Color.White, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                                    Text(item.name, color = AppTheme.colors.text, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                                     if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                                 }
                                                 Text(formatMediaDuration(item.duration), color = Muted, fontSize = 10.sp)
@@ -1258,7 +1268,7 @@ private fun FileSection(
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                                             .combinedClickable(onClick = { itemClick(item) }, onLongClick = { itemLongClick(item) })
                                             .padding(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -1267,13 +1277,13 @@ private fun FileSection(
                                         Spacer(Modifier.width(10.dp))
                                         Column(Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                                Text(item.name, color = AppTheme.colors.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                                 if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                             }
                                             Text(if (item.mime.startsWith("video/")) "视频 · ${formatMediaDuration(item.duration)}" else "音频", color = Muted, fontSize = 10.sp)
                                         }
                                     }
-                                    HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                                    HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
                                 }
                             }
                             else -> {
@@ -1281,22 +1291,32 @@ private fun FileSection(
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                                             .combinedClickable(onClick = { itemClick(item) }, onLongClick = { itemLongClick(item) })
                                             .padding(horizontal = 12.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(if (item.mime.startsWith("audio/")) "♫" else "▶", color = Accent, modifier = Modifier.width(34.dp).combinedClickable(onClick = { thumbClick(item) }, onLongClick = { itemLongClick(item) }))
+                                        Box(
+                                            Modifier.width(34.dp).combinedClickable(onClick = { thumbClick(item) }, onLongClick = { itemLongClick(item) }),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (item.mime.startsWith("audio/")) Icons.Outlined.MusicNote else Icons.Outlined.PlayCircle,
+                                                contentDescription = item.name,
+                                                tint = Accent,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                         Column(Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                                Text(item.name, color = AppTheme.colors.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                                 if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                             }
                                             Text(if (item.mime.startsWith("audio/")) "音频" else "视频", color = Muted, fontSize = 10.sp)
                                         }
                                         Text(formatMediaDuration(item.duration), color = Muted, fontSize = 10.sp)
                                     }
-                                    HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                                    HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
                                 }
                             }
                         }
@@ -1305,7 +1325,7 @@ private fun FileSection(
             }
         }
     }
-    folderAction?.let { folder -> AlertDialog(onDismissRequest = { folderAction = null }, title = { Text("文件夹操作") }, text = { Text(folder) }, confirmButton = { TextButton(onClick = { val uris = media.filter { it.folder == folder }.map { it.uri }; folderAction = null; requestDelete(uris) }) { Text("删除文件夹内容", color = Color(0xFFFF7777)) } }, dismissButton = { Row { TextButton(onClick = { onExcludeFolder(folder); folderAction = null }) { Text("排除此文件夹") }; TextButton(onClick = { folderAction = null }) { Text("取消") } } }, containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted) }
+    folderAction?.let { folder -> AlertDialog(onDismissRequest = { folderAction = null }, title = { Text("文件夹操作") }, text = { Text(folder) }, confirmButton = { TextButton(onClick = { val uris = media.filter { it.folder == folder }.map { it.uri }; folderAction = null; requestDelete(uris) }) { Text("删除文件夹内容", color = Color(0xFFFF7777)) } }, dismissButton = { Row { TextButton(onClick = { onExcludeFolder(folder); folderAction = null }) { Text("排除此文件夹") }; TextButton(onClick = { folderAction = null }) { Text("取消") } } }, containerColor = Panel, titleContentColor = AppTheme.colors.text, textContentColor = Muted) }
     if (showMoveDialog) {
         MoveToCategoryDialog(
             categories = customCategories,
@@ -1328,7 +1348,7 @@ private fun FileSection(
 
 }
 
-// Round-2：分类直达页（海报与分类 chip 的入口）——直接以列表/网格/缩略图展示该分类内容，不经过文件页
+// Round-2：分类直达页，直接展示该分类内容，不经过文件页
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CategoryScreen(
@@ -1388,7 +1408,7 @@ private fun CategoryScreen(
     Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (filter == "全部") "全部媒体" else filter, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text(if (filter == "全部") "全部媒体" else filter, color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 Text("共 ${items.size} 个媒体", color = Muted, fontSize = 11.sp)
             }
             Text("视图：$viewMode", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable {
@@ -1409,7 +1429,7 @@ private fun CategoryScreen(
         }
         if (items.isEmpty()) {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text("此分类没有媒体文件", color = Color.White, fontSize = 18.sp)
+                Text("此分类没有媒体文件", color = AppTheme.colors.text, fontSize = 18.sp)
                 Text("长按文件页里的媒体可移入分类。", color = Muted, fontSize = 12.sp)
                 Button(onClick = onScan) { Text("重新扫描") }
             }
@@ -1434,14 +1454,14 @@ private fun CategoryScreen(
                                     Column(
                                         Modifier.weight(1f)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                                             .combinedClickable(onClick = { itemClick(item) }, onLongClick = { itemLongClick(item) })
                                             .padding(8.dp)
                                     ) {
                                         VideoThumbnail(uri = item.uri, isVideo = item.mime.startsWith("video/"), modifier = Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(8.dp)).combinedClickable(onClick = { thumbClick(item) }, onLongClick = { itemLongClick(item) }))
                                         Spacer(Modifier.height(6.dp))
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(item.name, color = Color.White, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Text(item.name, color = AppTheme.colors.text, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                             if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                         }
                                         Text(formatMediaDuration(item.duration), color = Muted, fontSize = 10.sp)
@@ -1457,7 +1477,7 @@ private fun CategoryScreen(
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                                    .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                                     .combinedClickable(onClick = { itemClick(item) }, onLongClick = { itemLongClick(item) })
                                     .padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1466,13 +1486,13 @@ private fun CategoryScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(item.name, color = AppTheme.colors.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                     }
                                     Text(if (item.mime.startsWith("video/")) "视频 · ${formatMediaDuration(item.duration)}" else "音频", color = Muted, fontSize = 10.sp)
                                 }
                             }
-                            HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                            HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
                         }
                     }
                     else -> {
@@ -1480,22 +1500,32 @@ private fun CategoryScreen(
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                                    .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                                     .combinedClickable(onClick = { itemClick(item) }, onLongClick = { itemLongClick(item) })
                                     .padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(if (item.mime.startsWith("audio/")) "♫" else "▶", color = Accent, modifier = Modifier.width(34.dp).combinedClickable(onClick = { thumbClick(item) }, onLongClick = { itemLongClick(item) }))
+                                Box(
+                                    Modifier.width(34.dp).combinedClickable(onClick = { thumbClick(item) }, onLongClick = { itemLongClick(item) }),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (item.mime.startsWith("audio/")) Icons.Outlined.MusicNote else Icons.Outlined.PlayCircle,
+                                        contentDescription = item.name,
+                                        tint = Accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(item.name, color = AppTheme.colors.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                     }
                                     Text(if (item.mime.startsWith("audio/")) "音频" else "视频", color = Muted, fontSize = 10.sp)
                                 }
                                 Text(formatMediaDuration(item.duration), color = Muted, fontSize = 10.sp)
                             }
-                            HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                            HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
                         }
                     }
                 }
@@ -1587,7 +1617,7 @@ private fun PrivateSpaceScreen(
     Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("隐藏空间", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text("隐藏空间", color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 Text("共 ${media.size} 个媒体 · 不会出现在首页、文件和分类里", color = Muted, fontSize = 11.sp)
             }
             Text("修改 PIN", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { showChangePin = true }.padding(8.dp))
@@ -1598,10 +1628,10 @@ private fun PrivateSpaceScreen(
         if (selectedUris.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("已选 ${selectedUris.size} 项", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                Text("已选 ${selectedUris.size} 项", color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
                 Text("移出隐藏空间", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onUnhide(selectedUris.toList()); selectedUris = emptySet() }.padding(8.dp))
                 Text("删除", color = Color(0xFFFF7777), fontSize = 13.sp, modifier = Modifier.clickable { requestDelete(selectedUris.toList()); selectedUris = emptySet() }.padding(8.dp))
                 Text("✕", color = Muted, fontSize = 16.sp, modifier = Modifier.clickable { selectedUris = emptySet() }.padding(8.dp))
@@ -1609,7 +1639,7 @@ private fun PrivateSpaceScreen(
         }
         if (media.isEmpty()) {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text("隐藏空间是空的", color = Color.White, fontSize = 18.sp)
+                Text("隐藏空间是空的", color = AppTheme.colors.text, fontSize = 18.sp)
                 Text("长按文件页或分类页里的媒体，选“隐藏”即可移入这里。", color = Muted, fontSize = 12.sp)
             }
         } else {
@@ -1618,7 +1648,7 @@ private fun PrivateSpaceScreen(
                     Row(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel)
+                            .background(if (item.uri in selectedUris) Accent.copy(alpha = .25f) else Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                             .combinedClickable(
                                 onClick = { if (selectedUris.isNotEmpty()) selectedUris = if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri else onPlay(item.uri) },
                                 onLongClick = { selectedUris = selectedUris + item.uri }
@@ -1629,36 +1659,13 @@ private fun PrivateSpaceScreen(
                         VideoThumbnail(uri = item.uri, isVideo = item.mime.startsWith("video/"), modifier = Modifier.width(72.dp).height(54.dp).clip(RoundedCornerShape(8.dp)))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(item.name, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(item.name, color = AppTheme.colors.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(formatMediaDuration(item.duration), color = Muted, fontSize = 11.sp)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
                 }
             }
-        }
-    }
-}
-
-// Round-2：视频缩略图（系统 MediaStore 缩略图缓存）；音频显示 ♫ 占位
-@Composable
-private fun VideoThumbnail(uri: String, isVideo: Boolean, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    var bitmap by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uri) {
-        bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                if (isVideo && android.os.Build.VERSION.SDK_INT >= 29) {
-                    context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(480, 270), null).asImageBitmap()
-                } else null
-            }.getOrNull()
-        }
-    }
-    if (bitmap != null) {
-        Image(bitmap = bitmap!!, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
-    } else {
-        Box(modifier.background(Panel), contentAlignment = Alignment.Center) {
-            Text(if (isVideo) "▶" else "♫", color = Muted, fontSize = 22.sp)
         }
     }
 }
@@ -1673,14 +1680,14 @@ private fun MoveToCategoryDialog(categories: List<String>, onPick: (String) -> U
                 if (categories.isEmpty()) Text("还没有自定义分类，先在首页添加一个。", color = Muted)
                 categories.forEach { category ->
                     Row(Modifier.fillMaxWidth().clickable { onPick(category) }.padding(vertical = 12.dp)) {
-                        Text(category, color = Color.White)
+                        Text(category, color = AppTheme.colors.text)
                     }
                 }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
         containerColor = Panel,
-        titleContentColor = Color.White,
+        titleContentColor = AppTheme.colors.text,
         textContentColor = Muted
     )
 }
@@ -1697,7 +1704,7 @@ private fun RenameDialog(currentName: String, onConfirm: (String) -> Unit, onDis
         confirmButton = { TextButton(onClick = { onConfirm(name.trim()) }) { Text("确定") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
         containerColor = Panel,
-        titleContentColor = Color.White,
+        titleContentColor = AppTheme.colors.text,
         textContentColor = Muted
     )
 }
@@ -1726,15 +1733,15 @@ private fun MediaItemActionsDialog(
             text = {
                 Column {
                     Text(item.name, color = Muted, fontSize = 12.sp)
-                    Row(Modifier.fillMaxWidth().clickable { showRename = true }.padding(vertical = 12.dp)) { Text("改名", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { showRename = true }.padding(vertical = 12.dp)) { Text("改名", color = AppTheme.colors.text) }
                     Row(Modifier.fillMaxWidth().clickable { onDelete(); onDismiss() }.padding(vertical = 12.dp)) { Text("删除文件", color = Color(0xFFFF7777)) }
-                    Row(Modifier.fillMaxWidth().clickable { showMove = true }.padding(vertical = 12.dp)) { Text("移入分类", color = Color.White) }
-                    if (onHide != null) Row(Modifier.fillMaxWidth().clickable { onHide(); onDismiss() }.padding(vertical = 12.dp)) { Text("移入隐藏空间", color = Color.White) }
+                    Row(Modifier.fillMaxWidth().clickable { showMove = true }.padding(vertical = 12.dp)) { Text("移入分类", color = AppTheme.colors.text) }
+                    if (onHide != null) Row(Modifier.fillMaxWidth().clickable { onHide(); onDismiss() }.padding(vertical = 12.dp)) { Text("移入隐藏空间", color = AppTheme.colors.text) }
                 }
             },
             confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
             containerColor = Panel,
-            titleContentColor = Color.White,
+            titleContentColor = AppTheme.colors.text,
             textContentColor = Muted
         )
     }
@@ -1751,10 +1758,10 @@ private fun SelectionBar(
     onClear: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("已选 $count 项", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        Text("已选 $count 项", color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
         if (count == 1) Text("改名", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onRename() }.padding(8.dp))
         Text("移入分类", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onMove() }.padding(8.dp))
         if (onHide != null) Text("隐藏", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onHide() }.padding(8.dp))
@@ -1816,7 +1823,7 @@ private fun NetworkScreen(modifier: Modifier = Modifier, onPlay: (String) -> Uni
         onPlay(trimmed)
     }
     Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
-        Text("网络播放", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("网络播放", color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text("输入媒体地址直接播放，支持 HTTP / HTTPS / FTP", color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(22.dp))
@@ -1835,18 +1842,18 @@ private fun NetworkScreen(modifier: Modifier = Modifier, onPlay: (String) -> Uni
         Spacer(Modifier.height(12.dp))
         Button(onClick = { open(address) }, modifier = Modifier.fillMaxWidth()) { Text("打开并播放") }
         Spacer(Modifier.height(26.dp))
-        Text("最近使用", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text("最近使用", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
         if (history.isEmpty()) {
             Text("还没有打开过的网络地址", color = Muted, fontSize = 12.sp)
         } else {
             history.forEach { item ->
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel)
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(10.dp))
                         .clickable { open(item) }.padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(item, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item, color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("×", color = Muted, fontSize = 20.sp, modifier = Modifier.clickable { history = history.filterNot { it == item }; prefs.edit().putString("items", writeStringList(history)).apply() }.padding(6.dp))
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1867,18 +1874,18 @@ private fun formatMediaDuration(ms: Long): String {
 @Composable
 private fun SettingsSection(modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
-        Text("播放设置", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("播放设置", color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text("播放器偏好与高级选项", color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(22.dp))
-        listOf("解码方式" to "硬件解码 / 软件解码", "字幕设置" to "字幕轨道与显示样式", "列表" to "文件列表外观与扫描", "启动器图标" to "矢量图标 / 叶子图标", "高级设置" to "mpv.conf 参数").forEach { item ->
+        listOf("解码方式" to "硬件解码 / 软件解码", "字幕设置" to "字幕轨道与显示样式", "列表" to "文件列表外观与扫描", "启动器图标" to "矢量图标 / 叶子图标", "主题" to "深色 / 浅色线条", "高级设置" to "mpv.conf 参数").forEach { item ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(14.dp))
                     .clickable { onSelect(item.first) }.padding(17.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(item.first, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(item.first, color = AppTheme.colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(item.second, color = Muted, fontSize = 11.sp)
                 }
@@ -1897,7 +1904,7 @@ private fun ListToggleRow(title: String, subtitle: String, checked: Boolean, onT
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = AppTheme.colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             Text(subtitle, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
@@ -1914,7 +1921,7 @@ private fun ListValueRow(title: String, subtitle: String, value: String, onClick
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = AppTheme.colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             Text(subtitle, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
@@ -1923,7 +1930,7 @@ private fun ListValueRow(title: String, subtitle: String, value: String, onClick
     }
 }
 
-// 列表设置（设置 → 列表）：外观与扫描，参照用户截屏；悬浮按钮/标记/扩展名/隐藏文件已按用户要求去掉
+// 列表设置：外观与扫描；悬浮按钮/标记/扩展名/隐藏文件已去掉
 @Composable
 private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, onOpenFolders: () -> Unit, onOpenSubtitleFolders: () -> Unit = {}, onRescan: () -> Unit = {}) {
     val context = LocalContext.current
@@ -1939,8 +1946,8 @@ private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, 
     var showNewDialog by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("←", color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
-            Text("列表", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("←", color = AppTheme.colors.text, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
+            Text("列表", color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(22.dp))
         Text("外观", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -1965,17 +1972,17 @@ private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, 
                         Row(Modifier.fillMaxWidth().clickable { newDays = days; prefs.edit().putInt("new_label_days", days).apply(); showNewDialog = false }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = newDays == days, onClick = { newDays = days; prefs.edit().putInt("new_label_days", days).apply(); showNewDialog = false })
                             Spacer(Modifier.width(8.dp))
-                            Text(label, color = Color.White)
+                            Text(label, color = AppTheme.colors.text)
                         }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { showNewDialog = false }) { Text("完成") } },
-            containerColor = Panel, titleContentColor = Color.White, textContentColor = Muted)
+            containerColor = Panel, titleContentColor = AppTheme.colors.text, textContentColor = Muted)
     }
 }
 
-// 文件夹显隐（设置 → 列表 → 文件夹）：勾选要批量操作的项；隐藏切换显隐（再点一次恢复显示）；移除从列表里删掉（可重新添加）
+// 文件夹显隐：勾选批量操作；隐藏切换显隐；移除从列表删掉（可重新添加）
 @Composable
 private fun FolderPickerPage(
     modifier: Modifier = Modifier,
@@ -1990,14 +1997,14 @@ private fun FolderPickerPage(
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("←", color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
-            Text("文件夹", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("←", color = AppTheme.colors.text, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
+            Text("文件夹", color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("⟳", color = Accent, fontSize = 22.sp, modifier = Modifier.clickable { onRefresh() }.padding(8.dp))
         }
         Spacer(Modifier.height(16.dp))
         if (folders.isEmpty()) {
             Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text("还没有文件夹", color = Color.White, fontSize = 18.sp)
+                Text("还没有文件夹", color = AppTheme.colors.text, fontSize = 18.sp)
                 Text("先扫描媒体库，或点下面的添加。", color = Muted, fontSize = 12.sp)
             }
         } else {
@@ -2012,7 +2019,7 @@ private fun FolderPickerPage(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             folderDisplayPath(folder),
-                            color = if (hidden) Muted else Color.White,
+                            color = if (hidden) Muted else AppTheme.colors.text,
                             fontSize = 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2020,7 +2027,7 @@ private fun FolderPickerPage(
                             style = if (hidden) androidx.compose.ui.text.TextStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough) else androidx.compose.ui.text.TextStyle.Default
                         )
                     }
-                    HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                    HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
                 }
             }
         }
@@ -2033,7 +2040,7 @@ private fun FolderPickerPage(
     }
 }
 
-// 字幕文件夹（设置 → 列表 → 字幕文件夹）：添加后播放器内选字幕与同名自动加载都从这里找；每个文件夹只需授权一次
+// 字幕文件夹：添加后播放器内选字幕与同名自动加载都从这里找；每个文件夹只需授权一次
 @Composable
 private fun SubtitleFoldersPage(modifier: Modifier = Modifier, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -2050,8 +2057,8 @@ private fun SubtitleFoldersPage(modifier: Modifier = Modifier, onBack: () -> Uni
     }
     Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("←", color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
-            Text("字幕文件夹", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("←", color = AppTheme.colors.text, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
+            Text("字幕文件夹", color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(8.dp))
         Text("播放器里选字幕、同名自动加载，都从这里找。每个文件夹只需授权一次。", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
@@ -2062,7 +2069,7 @@ private fun SubtitleFoldersPage(modifier: Modifier = Modifier, onBack: () -> Uni
         Spacer(Modifier.height(16.dp))
         if (folders.isEmpty()) {
             Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text("还没有字幕文件夹", color = Color.White, fontSize = 18.sp)
+                Text("还没有字幕文件夹", color = AppTheme.colors.text, fontSize = 18.sp)
                 Text("点下面的添加，选一次文件夹就行。", color = Muted, fontSize = 12.sp)
             }
         } else {
@@ -2072,7 +2079,7 @@ private fun SubtitleFoldersPage(modifier: Modifier = Modifier, onBack: () -> Uni
                     val ok = uriStr in granted
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(label, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(label, color = AppTheme.colors.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (!ok) Text("授权已失效，重新添加即可", color = Color(0xFFFF8A80), fontSize = 11.sp)
                         }
                         Text("移除", color = Accent, fontSize = 14.sp, modifier = Modifier.clickable {
@@ -2080,7 +2087,7 @@ private fun SubtitleFoldersPage(modifier: Modifier = Modifier, onBack: () -> Uni
                             folders = readSubtitleFolderUris(context)
                         }.padding(8.dp))
                     }
-                    HorizontalDivider(color = Color.White.copy(alpha = .06f))
+                    HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
                 }
             }
         }
@@ -2161,9 +2168,4 @@ private fun isNewMedia(item: LibraryMedia, days: Int): Boolean {
     return nowSec - item.modified < days * 86400L
 }
 
-@Composable
-private fun NewBadge() {
-    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Accent).padding(horizontal = 4.dp, vertical = 1.dp)) {
-        Text("NEW", color = Bg, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-    }
-}
+
