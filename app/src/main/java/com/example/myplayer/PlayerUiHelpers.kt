@@ -151,6 +151,7 @@ fun AdvToggleRow(checked: Boolean, label: String, onToggle: () -> Unit) {
 
 // 细线滑块：2dp 细轨道 + 14dp 小圆点滑块，整体 28dp 高（默认 Slider 约 48dp，又粗又占地方）；
 // 画面与字幕弹窗里的滑块都用它，声音弹窗和主进度条不动
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThinSlider(
     value: Float,
