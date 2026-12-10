@@ -13,9 +13,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val PinPanel = Color(0xFF151D26)
-private val PinAccent = Color(0xFF83DCCB)
-private val PinMuted = Color(0xFF9AA8B5)
 private val PinRed = Color(0xFFFF8888)
 
 private const val PRIVATE_SPACE_PREFS = "private_space"
@@ -84,7 +81,7 @@ fun PrivatePinDialog(
                 if (step == "verify" && onForgotPin != null) {
                     Spacer(Modifier.height(4.dp))
                     TextButton(onClick = onForgotPin, contentPadding = PaddingValues(0.dp)) {
-                        Text("忘记 PIN", color = PinMuted, fontSize = 12.sp)
+                        Text("忘记 PIN", color = Muted, fontSize = 12.sp)
                     }
                 }
             }
@@ -120,11 +117,11 @@ fun PrivatePinDialog(
                         }
                     }
                 }
-            ) { Text(if (step == "setup_first") "下一步" else if (step == "setup_second") "完成" else "确认", color = PinAccent) }
+            ) { Text(if (step == "setup_first") "下一步" else if (step == "setup_second") "完成" else "确认", color = Accent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-        containerColor = PinPanel,
-        titleContentColor = Color.White,
-        textContentColor = PinMuted
+        containerColor = Panel,
+        titleContentColor = AppTheme.colors.text,
+        textContentColor = Muted
     )
 }
