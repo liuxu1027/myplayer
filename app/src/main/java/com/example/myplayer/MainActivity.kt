@@ -32,7 +32,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.List as ListIcon
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
@@ -1147,7 +1147,7 @@ private fun ViewOptionsDialog(
         CONTENT_FILES to Icons.Outlined.Description,
         CONTENT_FOLDERS to Icons.Outlined.Folder
     )
-    val layoutOptions = listOf(LAYOUT_LIST to ListIcon, LAYOUT_GRID to Icons.Outlined.GridView)
+    val layoutOptions = listOf(LAYOUT_LIST to Icons.Outlined.ViewList, LAYOUT_GRID to Icons.Outlined.GridView)
     val sortOptions = listOf(
         SORT_TITLE to Icons.Outlined.SortByAlpha,
         SORT_DATE to Icons.Outlined.CalendarMonth,
