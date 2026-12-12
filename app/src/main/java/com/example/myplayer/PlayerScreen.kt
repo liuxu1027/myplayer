@@ -19,6 +19,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -115,7 +120,9 @@ fun PlayerScreen(
     val ready = initState == 1
     var surfaceReady by remember(uri) { mutableStateOf(false) }
     var mediaLoadStarted by remember(uri) { mutableStateOf(false) }
-    var playing by remember { mutableStateOf(true) }
+    // 按 uri 记住：切集时新 mpv 实例默认自动播放，状态同步重置为播放中，
+    // 否则连播切集后通知栏/播放按钮会显示已暂停（上一集播完时被设成 false）。
+    var playing by remember(uri) { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
@@ -302,6 +309,48 @@ fun PlayerScreen(
     var timerRemainingSec by remember { mutableIntStateOf(0) }
     // Round-2：倍速按钮显示当前值；画面比例循环（0=适应 1=拉伸 2=裁剪）；更多改内联展开
     var speedLabel by remember { mutableStateOf(playerPrefs.getString("speed", "1.0") ?: "1.0") }
+    // 长按倍速：倍速弹窗里可选（1.5–8 倍），默认 2 倍；按住加速、松手恢复 speedLabel
+    var longPressSpeed by remember { mutableStateOf(playerPrefs.getString("long-press-speed", "2.0") ?: "2.0") }
+    var longPressBoosting by remember { mutableStateOf(false) }
+    // 进度条拖动预览图（YouTube 式）：拖动中抽帧显示小图，松手才真正跳转
+    var scrubbing by remember(uri) { mutableStateOf(false) }
+    var scrubPreviewTime by remember(uri) { mutableFloatStateOf(-1f) }
+    var scrubPreviewBitmap by remember(uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    // 抽帧器懒创建：第一次拖进度条时才在后台建，避免切集时在主线程 setDataSource 卡顿
+    val previewRetrieverHolder = remember(uri) { arrayOfNulls<android.media.MediaMetadataRetriever>(1) }
+    val previewCache = remember(uri) { mutableMapOf<Int, android.graphics.Bitmap>() }
+    val previewMutex = remember { Mutex() }
+    DisposableEffect(uri) {
+        onDispose { runCatching { previewRetrieverHolder[0]?.release() } }
+    }
+    LaunchedEffect(scrubbing, scrubPreviewTime) {
+        if (!scrubbing || scrubPreviewTime < 0f) return@LaunchedEffect
+        // 限流：手指停顿约 120ms 才抽帧，快速拖过不抽
+        delay(120)
+        val target = scrubPreviewTime
+        val bucket = (target / 2f).toInt()
+        previewCache[bucket]?.let { scrubPreviewBitmap = it; return@LaunchedEffect }
+        val bitmap = withContext(Dispatchers.IO) {
+            previewMutex.withLock {
+                runCatching {
+                    val retriever = previewRetrieverHolder[0] ?: android.media.MediaMetadataRetriever()
+                        .apply { setDataSource(context, android.net.Uri.parse(uri)) }
+                        .also { previewRetrieverHolder[0] = it }
+                    retriever.getFrameAtTime((target * 1_000_000f).toLong(), android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?.let { frame ->
+                            val scaledHeight = (320f * frame.height / frame.width.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+                            android.graphics.Bitmap.createScaledBitmap(frame, 320, scaledHeight, true)
+                        }
+                }.getOrNull()
+            }
+        }
+        if (bitmap != null) {
+            if (previewCache.size >= 24) previewCache.remove(previewCache.keys.first())
+            previewCache[bucket] = bitmap
+            // 抽帧期间手指已拖远就别覆盖当前预览
+            if (scrubbing && kotlin.math.abs(scrubPreviewTime - target) < 2f) scrubPreviewBitmap = bitmap
+        }
+    }
     var aspectMode by remember { mutableIntStateOf(0) }
     var moreExpanded by remember { mutableStateOf(false) }
     var moreSub by remember { mutableStateOf<String?>(null) }
@@ -342,8 +391,8 @@ fun PlayerScreen(
     }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
-    LaunchedEffect(gestureHint, seekPreview, gestureHintDurationMs) {
-        if (gestureHint.isNotBlank() && seekPreview < 0f) {
+    LaunchedEffect(gestureHint, seekPreview, gestureHintDurationMs, longPressBoosting) {
+        if (gestureHint.isNotBlank() && seekPreview < 0f && !longPressBoosting) {
             delay(gestureHintDurationMs)
             gestureHint = ""
             gestureHintDurationMs = 850L
@@ -396,6 +445,8 @@ fun PlayerScreen(
     var videoPanY by remember { mutableFloatStateOf(0f) }
     val audioManager = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager }
     val latestPlaying by rememberUpdatedState(playing)
+    val latestSpeedLabel by rememberUpdatedState(speedLabel)
+    val latestLongPressSpeed by rememberUpdatedState(longPressSpeed)
     val latestBackgroundAudio by rememberUpdatedState(backgroundAudio)
     val latestPosition by rememberUpdatedState(position)
     val latestDuration by rememberUpdatedState(duration)
@@ -679,7 +730,8 @@ fun PlayerScreen(
             val p = player.timePosition()
             if (d > 0.0) duration = d.toFloat()
             if (p >= 0.0) {
-                position = p.toFloat().coerceAtMost(duration)
+                // 拖进度条期间不覆盖滑块位置，否则每秒被轮询拽回去
+                if (!scrubbing) position = p.toFloat().coerceAtMost(duration)
                 // 播放进度每 5 秒落盘一次，不再每秒写 SharedPreferences
                 val now = System.currentTimeMillis()
                 if (now - lastPersistMs >= 5000L) {
@@ -785,6 +837,22 @@ fun PlayerScreen(
                     onDoubleTap = {
                         playing = !playing
                         player.setPaused(!playing)
+                    },
+                    // 长按倍速：按住加速到自选倍速，松手/取消恢复正常倍速；暂停时不触发
+                    onLongPress = {
+                        if (latestPlaying && !longPressBoosting) {
+                            longPressBoosting = true
+                            player.setProperty("speed", latestLongPressSpeed)
+                            gestureHint = "${latestLongPressSpeed.removeSuffix(".0")}× 倍速播放"
+                        }
+                    },
+                    onPress = {
+                        tryAwaitRelease()
+                        if (longPressBoosting) {
+                            longPressBoosting = false
+                            player.setProperty("speed", latestSpeedLabel)
+                            gestureHint = ""
+                        }
                     }
                 )
             }
@@ -815,6 +883,12 @@ fun PlayerScreen(
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.size >= 2) {
+                            // 双指缩放接管：取消长按倍速
+                            if (longPressBoosting) {
+                                longPressBoosting = false
+                                player.setProperty("speed", latestSpeedLabel)
+                                gestureHint = ""
+                            }
                             multi = true
                             mode = 3
                             val a = pressed[0].position
@@ -857,6 +931,12 @@ fun PlayerScreen(
                                 // 放弃本次手势，避免拖进度条时同时触发手势快进/音量。
                                 if (change.isConsumed) return@awaitEachGesture
                                 mode = if (kotlin.math.abs(total.x) >= kotlin.math.abs(total.y)) 1 else 2
+                                // 开始拖动：取消长按倍速，转成拖动手势
+                                if (longPressBoosting) {
+                                    longPressBoosting = false
+                                    player.setProperty("speed", latestSpeedLabel)
+                                    gestureHint = ""
+                                }
                             }
                             if (mode == 1) {
                                 dragOffset += delta.x / size.width * 60f
@@ -1013,6 +1093,40 @@ fun PlayerScreen(
             }
         }
 
+        // 进度条拖动预览图：跟随滑块位置，抽不到帧时只显示时间
+        if (scrubbing && duration > 0f) {
+            val previewFrac = (scrubPreviewTime / duration).coerceIn(0f, 1f)
+            val previewWidth = 168.dp
+            val previewOffsetX = ((maxWidth - previewWidth - 16.dp) * previewFrac).coerceIn(8.dp, maxWidth - previewWidth - 8.dp)
+            Column(
+                Modifier.align(Alignment.BottomStart).offset(x = previewOffsetX, y = (-118).dp)
+                    .width(previewWidth)
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val bitmap = scrubPreviewBitmap
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(videoAspect.coerceIn(0.5f, 2.4f)).clip(RoundedCornerShape(7.dp))
+                    )
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(videoAspect.coerceIn(0.5f, 2.4f))
+                            .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(7.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("预览", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                    }
+                }
+                Text(formatTime(scrubPreviewTime), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
         if (controlsVisible && !pipMode) {
             // Floating, glass-style controls inspired by the supplied reference.
             Box(Modifier.fillMaxSize()) {
@@ -1146,8 +1260,12 @@ fun PlayerScreen(
                             }
                             Slider(
                                 value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
-                                onValueChange = { position = it },
-                                onValueChangeFinished = { player.seekTo(position.toDouble()) },
+                                onValueChange = { position = it; scrubbing = true; scrubPreviewTime = it },
+                                onValueChangeFinished = {
+                                    player.seekTo(position.toDouble())
+                                    scrubbing = false
+                                    scrubPreviewTime = -1f
+                                },
                                 valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
                                 enabled = ready && duration > 0f,
                                 modifier = Modifier.fillMaxSize(),
@@ -1541,13 +1659,32 @@ fun PlayerScreen(
                             }) { Text("恢复默认声音") }
                         }
                     } else if (tool == "倍速") {
+                        Text("播放倍速", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                         options.forEach { option ->
                             Row(Modifier.fillMaxWidth().clickable {
                                 player.setProperty("speed", option.second)
                                 speedLabel = option.second
                                 playerPrefs.edit().putString("speed", option.second).apply()
                                 activeTool = null
-                            }.padding(vertical = 12.dp)) { Text(option.first, color = AppTheme.colors.text) }
+                            }.padding(vertical = 12.dp)) {
+                                Text(
+                                    option.first + if (option.second == speedLabel) " ✓" else "",
+                                    color = if (option.second == speedLabel) PlayerAccent else AppTheme.colors.text
+                                )
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
+                        Text("长按倍速（按住画面加速，松手恢复）", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+                        listOf("1.5×" to "1.5", "2×" to "2.0", "2.5×" to "2.5", "3×" to "3.0", "4×" to "4.0", "6×" to "6.0", "8×" to "8.0").forEach { option ->
+                            Row(Modifier.fillMaxWidth().clickable {
+                                longPressSpeed = option.second
+                                playerPrefs.edit().putString("long-press-speed", option.second).apply()
+                            }.padding(vertical = 12.dp)) {
+                                Text(
+                                    option.first + if (option.second == longPressSpeed) " ✓" else "",
+                                    color = if (option.second == longPressSpeed) PlayerAccent else AppTheme.colors.text
+                                )
+                            }
                         }
                     } else {
                         Row(Modifier.fillMaxWidth().clickable {

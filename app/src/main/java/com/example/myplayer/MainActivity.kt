@@ -73,6 +73,41 @@ data class LibraryMedia(
     val height: Int = 0
 )
 
+// 隐藏空间改名隐藏的记录：文件改成 .myhide 后媒体库不再收录，靠这份记录在隐藏空间里显示原名并播放/移出
+private const val HIDE_SUFFIX = ".myhide"
+
+private fun readPrivateRecords(prefs: android.content.SharedPreferences): List<LibraryMedia> {
+    val raw = prefs.getString("hidden_records", null) ?: return emptyList()
+    return runCatching {
+        val array = org.json.JSONArray(raw)
+        List(array.length()) { index ->
+            val obj = array.getJSONObject(index)
+            LibraryMedia(
+                uri = obj.getString("uri"),
+                name = obj.getString("name"),
+                folder = obj.optString("folder"),
+                mime = obj.optString("mime"),
+                duration = obj.optLong("duration"),
+                modified = obj.optLong("modified"),
+                size = obj.optLong("size"),
+                width = obj.optInt("width"),
+                height = obj.optInt("height")
+            )
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun writePrivateRecords(prefs: android.content.SharedPreferences, records: List<LibraryMedia>) {
+    val array = org.json.JSONArray()
+    records.forEach { item ->
+        array.put(org.json.JSONObject()
+            .put("uri", item.uri).put("name", item.name).put("folder", item.folder)
+            .put("mime", item.mime).put("duration", item.duration).put("modified", item.modified)
+            .put("size", item.size).put("width", item.width).put("height", item.height))
+    }
+    prefs.edit().putString("hidden_records", array.toString()).apply()
+}
+
 private const val CONTENT_ALL_FOLDERS = "全部文件夹"
 private const val CONTENT_FILES = "文件"
 private const val CONTENT_FOLDERS = "文件夹"
@@ -231,6 +266,8 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     // 隐藏空间：私密视频的 uri 集合（private_space 偏好）；移入后从 library 里滤掉，只在隐藏空间页可见
     val privatePrefs = remember { context.getSharedPreferences("private_space", android.content.Context.MODE_PRIVATE) }
     var privateUris by remember { mutableStateOf(privatePrefs.getStringSet("hidden_uris", emptySet())?.toSet() ?: emptySet()) }
+    // 改名隐藏的记录（新方式）；privateUris 里的旧记录没有对应条目时按旧方式只在列表里隐藏
+    var privateRecords by remember { mutableStateOf(readPrivateRecords(privatePrefs)) }
     var removedFolders by remember { mutableStateOf(libraryPrefs.getStringSet("removed_folders", emptySet())?.toSet() ?: emptySet()) }
     var addedFolders by remember { mutableStateOf(libraryPrefs.getStringSet("added_folders", emptySet())?.toSet() ?: emptySet()) }
     var nomediaFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -242,11 +279,6 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         privateUris = if (hidden) privateUris + uris else privateUris - uris.toSet()
         privatePrefs.edit().putStringSet("hidden_uris", privateUris).apply()
         applyLibraryFilter()
-    }
-    // 忘记 PIN 重置：清 PIN，并把隐藏的文件全部移回正常列表（文件本身还在）
-    fun resetPrivatePin() {
-        writePinHash(context, null)
-        setPrivate(privateUris.toList(), false)
     }
     fun setFolderHidden(folder: String, hidden: Boolean) {
         hiddenFolders = if (hidden) hiddenFolders + folder else hiddenFolders - folder
@@ -286,6 +318,20 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             }
             allLibrary = scanned
             nomediaFolders = nomedia
+            // 清理已被删除的改名隐藏记录（文件不存在时查询返回空）
+            if (privateRecords.isNotEmpty()) {
+                val alive = withContext(Dispatchers.IO) {
+                    privateRecords.filter { record ->
+                        runCatching {
+                            context.contentResolver.query(android.net.Uri.parse(record.uri), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
+                        }.getOrDefault(false)
+                    }
+                }
+                if (alive.size != privateRecords.size) {
+                    privateRecords = alive
+                    writePrivateRecords(privatePrefs, alive)
+                }
+            }
             applyLibraryFilter()
             scanMessage = "已扫描 ${library.size} 个媒体文件"
             scanning = false
@@ -417,6 +463,117 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             renameLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
         }
     }
+    // 改名隐藏：隐藏时把扩展名改成 .myhide，媒体库/相册/其他播放器不再收录；
+    // 移出时改回原名。改名需要系统授权（createWriteRequest 批量弹一次）。
+    var pendingHide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
+    var pendingUnhide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
+    fun renameDisplayName(uri: String, newName: String): Boolean {
+        val values = android.content.ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
+        return try {
+            context.contentResolver.update(android.net.Uri.parse(uri), values, null, null) > 0
+        } catch (e: Exception) {
+            false
+        }
+    }
+    fun applyHide(items: List<LibraryMedia>) {
+        val succeeded = items.filter { item ->
+            item.name.endsWith(HIDE_SUFFIX) || renameDisplayName(item.uri, item.name + HIDE_SUFFIX)
+        }
+        if (succeeded.isNotEmpty()) {
+            privateRecords = (privateRecords + succeeded).distinctBy { it.uri }
+            writePrivateRecords(privatePrefs, privateRecords)
+            setPrivate(succeeded.map { it.uri }, true)
+        }
+        val failed = items.size - succeeded.size
+        fileOpMessage = when {
+            failed == 0 -> "已隐藏 ${succeeded.size} 个文件，媒体库和相册里也看不到了"
+            succeeded.isEmpty() -> "隐藏失败：系统未授权改名"
+            else -> "已隐藏 ${succeeded.size} 个，$failed 个未授权改名"
+        }
+        refreshLibrary()
+    }
+    fun applyUnhide(items: List<LibraryMedia>) {
+        val succeeded = items.filter { item -> renameDisplayName(item.uri, item.name) }
+        if (succeeded.isNotEmpty()) {
+            privateRecords = privateRecords.filter { record -> succeeded.none { it.uri == record.uri } }
+            writePrivateRecords(privatePrefs, privateRecords)
+            setPrivate(succeeded.map { it.uri }, false)
+        }
+        val failed = items.size - succeeded.size
+        fileOpMessage = when {
+            failed == 0 -> "已移出隐藏空间 ${succeeded.size} 个文件"
+            succeeded.isEmpty() -> "移出失败：系统未授权改名，文件仍在隐藏空间"
+            else -> "已移出 ${succeeded.size} 个，$failed 个未授权改名"
+        }
+        refreshLibrary()
+    }
+    val hideLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val pending = pendingHide
+        pendingHide = emptyList()
+        if (result.resultCode == android.app.Activity.RESULT_OK && pending.isNotEmpty()) applyHide(pending)
+        else if (pending.isNotEmpty()) fileOpMessage = "未授权改名，文件没有隐藏"
+    }
+    val unhideLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val pending = pendingUnhide
+        pendingUnhide = emptyList()
+        if (result.resultCode == android.app.Activity.RESULT_OK && pending.isNotEmpty()) applyUnhide(pending)
+        else if (pending.isNotEmpty()) fileOpMessage = "未授权改名，文件仍在隐藏空间"
+    }
+    fun requestHide(uris: List<String>) {
+        val items = allLibrary.filter { it.uri in uris }
+        if (items.isEmpty()) return
+        // 自己创建的文件可直接改名；其余的收集起来批量申请授权
+        val direct = items.filter { renameDisplayName(it.uri, it.name + HIDE_SUFFIX) }
+        val needAuth = items - direct.toSet()
+        if (direct.isNotEmpty()) {
+            privateRecords = (privateRecords + direct).distinctBy { it.uri }
+            writePrivateRecords(privatePrefs, privateRecords)
+            setPrivate(direct.map { it.uri }, true)
+        }
+        if (needAuth.isEmpty()) {
+            fileOpMessage = "已隐藏 ${direct.size} 个文件，媒体库和相册里也看不到了"
+            refreshLibrary()
+        } else if (android.os.Build.VERSION.SDK_INT >= 30) {
+            pendingHide = needAuth
+            val request = MediaStore.createWriteRequest(context.contentResolver, needAuth.map { android.net.Uri.parse(it.uri) })
+            hideLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+        } else {
+            fileOpMessage = "隐藏失败：系统未授权改名"
+            refreshLibrary()
+        }
+    }
+    fun requestUnhide(uris: List<String>) {
+        val records = privateRecords.filter { it.uri in uris }
+        val legacy = uris.filter { uri -> records.none { it.uri == uri } }
+        if (legacy.isNotEmpty()) setPrivate(legacy, false)
+        if (records.isEmpty()) {
+            if (legacy.isNotEmpty()) fileOpMessage = "已移出隐藏空间 ${legacy.size} 个文件"
+            return
+        }
+        val direct = records.filter { renameDisplayName(it.uri, it.name) }
+        val needAuth = records - direct.toSet()
+        if (direct.isNotEmpty()) {
+            privateRecords = privateRecords.filter { record -> direct.none { it.uri == record.uri } }
+            writePrivateRecords(privatePrefs, privateRecords)
+            setPrivate(direct.map { it.uri }, false)
+        }
+        if (needAuth.isEmpty()) {
+            fileOpMessage = "已移出隐藏空间 ${direct.size + legacy.size} 个文件"
+            refreshLibrary()
+        } else if (android.os.Build.VERSION.SDK_INT >= 30) {
+            pendingUnhide = needAuth
+            val request = MediaStore.createWriteRequest(context.contentResolver, needAuth.map { android.net.Uri.parse(it.uri) })
+            unhideLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+        } else {
+            fileOpMessage = "移出失败：系统未授权改名，文件仍在隐藏空间"
+            refreshLibrary()
+        }
+    }
+    // 忘记 PIN 重置：清 PIN，并把隐藏的文件全部移回正常列表（改名的改回原名）
+    fun resetPrivatePin() {
+        writePinHash(context, null)
+        requestUnhide(privateUris.toList())
+    }
     LaunchedEffect(Unit) {
         if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
             refreshLibrary()
@@ -511,7 +668,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 }
             }
         ) { padding ->
-            val privateMedia = allLibrary.filter { it.uri in privateUris }
+            val privateMedia = (privateRecords + allLibrary.filter { it.uri in privateUris && privateRecords.none { record -> record.uri == it.uri } }).distinctBy { it.uri }
             when (selectedTab) {
                 "首页" -> HomeScreen(
                     modifier = Modifier.padding(padding),
@@ -524,7 +681,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     privateUris = privateUris,
                     onOpenPrivateSpace = { selectedTab = "隐藏空间" },
                     onResetPrivatePin = { resetPrivatePin() },
-                    onHideMedia = { setPrivate(it, true) },
+                    onHideMedia = { requestHide(it) },
                     requestDelete = { requestDelete(it) },
                     requestRename = { item, name -> requestRename(item, name) }
                 )
@@ -532,12 +689,12 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     modifier = Modifier.padding(padding), media = library, filter = requestedMediaFilter,
                     onPlay = { playUri(it) }, onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
                     requestDelete = { requestDelete(it) }, requestRename = { item, name -> requestRename(item, name) },
-                    onHideMedia = { setPrivate(it, true) }
+                    onHideMedia = { requestHide(it) }
                 )
                 "隐藏空间" -> PrivateSpaceScreen(
                     modifier = Modifier.padding(padding), media = privateMedia,
                     onPlay = { playUri(it, 0L, privateMedia.filter { item -> item.mime.startsWith("video/") }.map { it.uri }) },
-                    onUnhide = { setPrivate(it, false) },
+                    onUnhide = { requestUnhide(it) },
                     requestDelete = { requestDelete(it) }
                 )
                 "文件" -> FileSection(
@@ -545,7 +702,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     onScan = { if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) refreshLibrary() else permissionLauncher.launch(mediaPermissions) },
                     onPick = openVideoPicker, onPlay = { playUri(it) }, initialFilter = "全部",
                     requestDelete = { requestDelete(it) }, requestRename = { item, name -> requestRename(item, name) },
-                    onHideMedia = { setPrivate(it, true) },
+                    onHideMedia = { requestHide(it) },
                     hiddenFolders = hiddenFolders, onExcludeFolder = { folder -> setFolderHidden(folder, true) }
                 )
                 "网络" -> NetworkScreen(
@@ -594,7 +751,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     privateUris = privateUris,
                     onOpenPrivateSpace = { selectedTab = "隐藏空间" },
                     onResetPrivatePin = { resetPrivatePin() },
-                    onHideMedia = { setPrivate(it, true) },
+                    onHideMedia = { requestHide(it) },
                     requestDelete = { requestDelete(it) },
                     requestRename = { item, name -> requestRename(item, name) }
                 )
