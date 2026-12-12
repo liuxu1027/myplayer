@@ -519,7 +519,9 @@ fun PlayerScreen(
             // 通知栏控制回调（前台服务调回这里；退出播放器时在 onDispose 里清掉）
             PlaybackControl.title = displayName
             PlaybackControl.onTogglePause = {
-                val wasPlaying = latestPlaying
+                // 读 PlaybackControl.isPlaying 而不是 latestPlaying：通知栏点按不走重组，
+                // latestPlaying 可能还是旧值，图标会跟实际状态反着；isPlaying 是同步改的普通变量。
+                val wasPlaying = PlaybackControl.isPlaying
                 PlaybackControl.isPlaying = !wasPlaying
                 if (wasPlaying) { player.setPaused(true); playing = false } else { player.setPaused(false); playing = true }
             }
@@ -931,13 +933,23 @@ fun PlayerScreen(
         // mpv 的 video-pan 以画面框宽/高的一半为单位，剩余偏移要换算到这个单位
         val mpvPanX = (maxWidth * ((videoPanX - boxOffsetFracX) * 2f) / effectiveBoxWidth).coerceIn(-1f, 1f)
         val mpvPanY = (maxHeight * ((videoPanY - boxOffsetFracY) * 2f) / effectiveBoxHeight).coerceIn(-1f, 1f)
+        // Surface 缓冲尺寸固定（不随缩放变）：缩放只改 View 大小、由合成器拉伸图层，
+        // 不触发 surfaceChanged 重绑，避免捏合时闪黑。缓冲按基准框放大到约 400 万像素封顶，
+        // 保证放大后不糊；基准框本身已很大时就用基准尺寸。
+        val baseWidthPx = videoBoxWidth.value * localDensity.density
+        val baseHeightPx = videoBoxHeight.value * localDensity.density
+        val bufferScale = maxOf(1f, minOf(2f, kotlin.math.sqrt(4_000_000f / (baseWidthPx * baseHeightPx).coerceAtLeast(1f))))
+        val bufferWidthPx = (baseWidthPx * bufferScale).toInt().coerceAtLeast(1)
+        val bufferHeightPx = (baseHeightPx * bufferScale).toInt().coerceAtLeast(1)
         LaunchedEffect(mpvZoom, mpvPanX, mpvPanY) {
             player.setProperty("video-zoom", mpvZoom.toString())
             player.setProperty("video-pan-x", mpvPanX.toString())
             player.setProperty("video-pan-y", mpvPanY.toString())
         }
         key(uri) { AndroidView(
-            modifier = Modifier.size(effectiveBoxWidth, effectiveBoxHeight).align(Alignment.Center)
+            // 必须用 requiredSize：size 会被父容器约束卡住，框长不过屏幕，
+            // 竖屏时宽度卡死、mpv 又在框内留黑边，等于没放大。超出部分由外层 clipToBounds 裁掉。
+            modifier = Modifier.requiredSize(effectiveBoxWidth, effectiveBoxHeight).align(Alignment.Center)
                 .offset(x = maxWidth * boxOffsetFracX, y = maxHeight * boxOffsetFracY),
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
@@ -974,6 +986,13 @@ fun PlayerScreen(
                             player.setSurface(null)
                         }
                     })
+                }
+            },
+            update = { view ->
+                // 只在基准框变化（切视频/转屏/换比例）时改缓冲尺寸；捏合缩放不改，不闪黑
+                val frame = view.holder.surfaceFrame
+                if (frame.width() != bufferWidthPx || frame.height() != bufferHeightPx) {
+                    view.holder.setFixedSize(bufferWidthPx, bufferHeightPx)
                 }
             }
         ) }
