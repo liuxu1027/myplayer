@@ -15,6 +15,9 @@ extern "C" {
 #include <string>
 #include <vector>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <fstream>
+#include <sstream>
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MyPlayerMPV", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "MyPlayerMPV", __VA_ARGS__)
@@ -59,6 +62,62 @@ static void mkdirs(const char *path) {
         }
     }
     mkdir(path, 0755);
+}
+
+// 这版 libmpv 自带 CA 包已过期，https 全部 TLS 验证失败（2026-12-12 调试日志实测）。
+// 把安卓系统 CA 证书拼成一个 PEM 包喂给 tls-ca-file，验证照常做，不关 tls-verify。
+static std::string buildSystemCaBundle(const std::string &outPath) {
+    const char *dirs[] = {"/system/etc/security/cacerts",
+                          "/apex/com.android.conscrypt/cacerts"};
+    std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+    if (!out) return "";
+    int count = 0;
+    for (const char *dirPath : dirs) {
+        DIR *dir = opendir(dirPath);
+        if (!dir) continue;
+        while (dirent *entry = readdir(dir)) {
+            if (entry->d_name[0] == '.') continue;
+            std::ifstream in(std::string(dirPath) + "/" + entry->d_name, std::ios::binary);
+            if (!in) continue;
+            std::stringstream buffer;
+            buffer << in.rdbuf();
+            std::string content = buffer.str();
+            if (content.find("BEGIN CERTIFICATE") == std::string::npos) continue;
+            out << content;
+            if (content.empty() || content.back() != '\n') out << '\n';
+            count++;
+        }
+        closedir(dir);
+        if (count > 0) break;
+    }
+    out.close();
+    return count > 0 ? outPath : "";
+}
+
+static std::string filesDirPath(JNIEnv *env, jobject context) {
+    jclass cls = env->GetObjectClass(context);
+    if (!cls) return "";
+    jmethodID getFilesDir = env->GetMethodID(cls, "getFilesDir", "()Ljava/io/File;");
+    jobject file = getFilesDir ? env->CallObjectMethod(context, getFilesDir) : nullptr;
+    std::string path;
+    if (file) {
+        jclass fileCls = env->GetObjectClass(file);
+        jmethodID getPath = fileCls ? env->GetMethodID(fileCls, "getAbsolutePath", "()Ljava/lang/String;") : nullptr;
+        auto str = getPath ? static_cast<jstring>(env->CallObjectMethod(file, getPath)) : nullptr;
+        if (str) {
+            const char *chars = env->GetStringUTFChars(str, nullptr);
+            if (chars) {
+                path = chars;
+                env->ReleaseStringUTFChars(str, chars);
+            }
+            env->DeleteLocalRef(str);
+        }
+        if (fileCls) env->DeleteLocalRef(fileCls);
+        env->DeleteLocalRef(file);
+    }
+    env->DeleteLocalRef(cls);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return path;
 }
 
 static void handleLogMessage(mpv_event_log_message *msg) {
@@ -227,6 +286,20 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject thi
     mpv_set_option_string(g_mpv, "demuxer-max-bytes", "64MiB");
     mpv_set_option_string(g_mpv, "user-agent",
                           "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
+    // 关掉 youtube-dl 兜底（手机上没有，失败只刷日志还拖慢报错）
+    mpv_set_option_string(g_mpv, "ytdl", "no");
+    // 系统 CA 证书包（见 buildSystemCaBundle 说明）
+    {
+        std::string filesDir = filesDirPath(env, context);
+        if (!filesDir.empty()) {
+            std::string bundle = buildSystemCaBundle(filesDir + "/ca-bundle.pem");
+            if (!bundle.empty()) {
+                mpv_set_option_string(g_mpv, "tls-ca-file", bundle.c_str());
+            } else {
+                LOGE("system CA bundle build failed; https may fail TLS verification");
+            }
+        }
+    }
     // Screenshot target (PlayerScreen issues the "screenshot" command):
     // /storage/emulated/0/Pictures/MyPlayer, created here if missing.
     mkdirs(kScreenshotDir);
