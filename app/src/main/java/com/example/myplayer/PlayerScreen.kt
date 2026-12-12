@@ -389,6 +389,8 @@ fun PlayerScreen(
             gestureHint = saved
         }
     }
+    // 捏合缩放总倍数 = 2^videoZoom（-1..2）；平移是总偏移占容器宽/高的比例。
+    // 应用时先长画面框（吃黑边），长满后剩余倍数/偏移才交给 mpv 的 video-zoom/video-pan。
     var videoZoom by remember { mutableFloatStateOf(0f) }
     var videoPanX by remember { mutableFloatStateOf(0f) }
     var videoPanY by remember { mutableFloatStateOf(0f) }
@@ -766,7 +768,7 @@ fun PlayerScreen(
     LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0 } }
 
     // 切歌回到适应比例（新视频的 keepaspect/override 由初始化恢复默认）
-    LaunchedEffect(uri) { aspectMode = 0 }
+    LaunchedEffect(uri) { aspectMode = 0; videoZoom = 0f; videoPanX = 0f; videoPanY = 0f }
     LaunchedEffect(backgroundAudio) { onBackgroundAudioChanged(backgroundAudio) }
 
     // 手势层挂在最外层全屏容器上（原来挂在视频 Surface 上，黑边区域收不到手势）。
@@ -820,11 +822,26 @@ fun PlayerScreen(
                             if (previousDistance > 0f) {
                                 val factor = distance / previousDistance
                                 localZoom = (localZoom + kotlin.math.ln(factor.toDouble()).div(kotlin.math.ln(2.0)).toFloat()).coerceIn(-1f, 2f)
-                                localPanX = (localPanX + (centroid.x - previousCentroid.x) / size.width * 2f).coerceIn(-1f, 1f)
-                                localPanY = (localPanY + (centroid.y - previousCentroid.y) / size.height * 2f).coerceIn(-1f, 1f)
-                                player.setProperty("video-zoom", localZoom.toString())
-                                player.setProperty("video-pan-x", localPanX.toString())
-                                player.setProperty("video-pan-y", localPanY.toString())
+                                // 平移按容器比例累计；上限是放大后画面超出容器的部分，
+                                // 没放大（或缩小）时上限为 0，平移自动回中。
+                                val zoomFactor = kotlin.math.exp(localZoom * kotlin.math.ln(2f))
+                                val containerAspectPx = size.width.toFloat() / size.height.toFloat()
+                                val baseWidthPx: Float
+                                val baseHeightPx: Float
+                                when (aspectMode) {
+                                    1 -> { baseWidthPx = size.width.toFloat(); baseHeightPx = size.height.toFloat() }
+                                    2 -> if (containerAspectPx > videoAspect) { baseWidthPx = size.width.toFloat(); baseHeightPx = size.width / videoAspect } else { baseHeightPx = size.height.toFloat(); baseWidthPx = size.height * videoAspect }
+                                    3 -> if (videoWidth > 0 && videoHeight > 0) { baseWidthPx = videoWidth.toFloat(); baseHeightPx = videoHeight.toFloat() } else if (containerAspectPx > videoAspect) { baseHeightPx = size.height.toFloat(); baseWidthPx = size.height * videoAspect } else { baseWidthPx = size.width.toFloat(); baseHeightPx = size.width / videoAspect }
+                                    else -> if (containerAspectPx > videoAspect) { baseHeightPx = size.height.toFloat(); baseWidthPx = size.height * videoAspect } else { baseWidthPx = size.width.toFloat(); baseHeightPx = size.width / videoAspect }
+                                }
+                                val maxPanX = ((baseWidthPx * zoomFactor - size.width) / 2f / size.width).coerceIn(0f, 2f)
+                                val maxPanY = ((baseHeightPx * zoomFactor - size.height) / 2f / size.height).coerceIn(0f, 2f)
+                                localPanX = (localPanX + (centroid.x - previousCentroid.x) / size.width).coerceIn(-maxPanX, maxPanX)
+                                localPanY = (localPanY + (centroid.y - previousCentroid.y) / size.height).coerceIn(-maxPanY, maxPanY)
+                                // 实时写回状态：画面框尺寸/偏移由状态驱动，mpv 剩余缩放由下面的 LaunchedEffect 下发
+                                videoZoom = localZoom
+                                videoPanX = localPanX
+                                videoPanY = localPanY
                             }
                             previousDistance = distance
                             previousCentroid = centroid
@@ -899,8 +916,29 @@ fun PlayerScreen(
             3 -> nativeHeightDp
             else -> fittedHeight
         }
+        // 捏合缩放：画面框先跟着一起长（吃掉黑边），长到盖满容器后，
+        // 剩余倍数和平移交给 mpv 内部缩放，总倍数/总偏移与手势一致。
+        val zoomFactor = kotlin.math.exp(videoZoom * kotlin.math.ln(2f))
+        val fillScale = maxOf(maxWidth / videoBoxWidth, maxHeight / videoBoxHeight).coerceAtLeast(1f)
+        val boxScale = if (zoomFactor < 1f) zoomFactor else minOf(zoomFactor, fillScale)
+        val effectiveBoxWidth = videoBoxWidth * boxScale
+        val effectiveBoxHeight = videoBoxHeight * boxScale
+        val maxBoxOffsetFracX = ((effectiveBoxWidth - maxWidth) / 2f / maxWidth).coerceAtLeast(0f)
+        val maxBoxOffsetFracY = ((effectiveBoxHeight - maxHeight) / 2f / maxHeight).coerceAtLeast(0f)
+        val boxOffsetFracX = videoPanX.coerceIn(-maxBoxOffsetFracX, maxBoxOffsetFracX)
+        val boxOffsetFracY = videoPanY.coerceIn(-maxBoxOffsetFracY, maxBoxOffsetFracY)
+        val mpvZoom = videoZoom - kotlin.math.ln(boxScale) / kotlin.math.ln(2f)
+        // mpv 的 video-pan 以画面框宽/高的一半为单位，剩余偏移要换算到这个单位
+        val mpvPanX = (maxWidth * ((videoPanX - boxOffsetFracX) * 2f) / effectiveBoxWidth).coerceIn(-1f, 1f)
+        val mpvPanY = (maxHeight * ((videoPanY - boxOffsetFracY) * 2f) / effectiveBoxHeight).coerceIn(-1f, 1f)
+        LaunchedEffect(mpvZoom, mpvPanX, mpvPanY) {
+            player.setProperty("video-zoom", mpvZoom.toString())
+            player.setProperty("video-pan-x", mpvPanX.toString())
+            player.setProperty("video-pan-y", mpvPanY.toString())
+        }
         key(uri) { AndroidView(
-            modifier = Modifier.size(videoBoxWidth, videoBoxHeight).align(Alignment.Center),
+            modifier = Modifier.size(effectiveBoxWidth, effectiveBoxHeight).align(Alignment.Center)
+                .offset(x = maxWidth * boxOffsetFracX, y = maxHeight * boxOffsetFracY),
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
                     view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -1119,7 +1157,7 @@ fun PlayerScreen(
                                 val h = player.numericProperty("height")
                                 if (w > 0.0) videoWidth = w.toInt()
                                 if (h > 0.0) videoHeight = h.toInt()
-                                player.setProperty("video-zoom", "0"); videoZoom = 0f
+                                player.setProperty("video-zoom", "0"); videoZoom = 0f; videoPanX = 0f; videoPanY = 0f
                                 player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", "no")
                             }
                             else -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", playerPrefs.getString("video-aspect-override", "no") ?: "no") }
