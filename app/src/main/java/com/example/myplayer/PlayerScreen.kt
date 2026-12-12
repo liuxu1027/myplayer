@@ -90,7 +90,7 @@ fun PlayerScreen(
     val activity = context as? android.app.Activity
     val view = LocalView.current
     val pipMode = (activity as? MainActivity)?.pipMode ?: false
-    val displayName = remember(uri) { var n = uri.substringAfterLast('/').substringBefore('?'); runCatching { context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n } }; n.ifBlank { "媒体播放" } }
+    val displayName = remember(uri) { var n = uri.substringAfterLast('/').substringBefore('?'); runCatching { context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n } }; n.removeSuffix(".myhide").ifBlank { "媒体播放" } }
     BackHandler(enabled = true) { onBack() }
 
     // Immersive playback: hide both status and navigation bars, then restore

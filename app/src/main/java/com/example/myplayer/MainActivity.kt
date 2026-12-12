@@ -5,6 +5,10 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.provider.MediaStore
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import android.media.MediaScannerConnection
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -322,9 +326,13 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             if (privateRecords.isNotEmpty()) {
                 val alive = withContext(Dispatchers.IO) {
                     privateRecords.filter { record ->
-                        runCatching {
-                            context.contentResolver.query(android.net.Uri.parse(record.uri), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
-                        }.getOrDefault(false)
+                        if (record.uri.startsWith("file://")) {
+                            java.io.File(android.net.Uri.parse(record.uri).path ?: "").exists()
+                        } else {
+                            runCatching {
+                                context.contentResolver.query(android.net.Uri.parse(record.uri), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
+                            }.getOrDefault(false)
+                        }
                     }
                 }
                 if (alive.size != privateRecords.size) {
@@ -468,17 +476,22 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     var pendingHide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var pendingUnhide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var lastRenameError by remember { mutableStateOf("") }
-    fun renameDisplayName(uri: String, newName: String, newMime: String): Boolean {
-        // 走文件集合 uri 改名并同步改 MIME：用视频集合 uri 把扩展名改成非视频会被媒体库拒绝
-        // （授权通过了改名仍失败，2026-12-12 实测）
+    fun renameDisplayName(uri: String, newName: String, newMime: String, newRelativePath: String): Boolean {
+        // 走文件集合 uri 改名并同步改 MIME 与目录：普通文件类型只允许放在 Download/Documents，
+        // 留在 Movies 等目录改扩展名会被媒体库拒绝（2026-12-12 实测报错）。
+        // 隐藏时移到同存储卷的 Download/.myhide，移出时搬回原目录；卡上文件留在卡上。
         val parsed = android.net.Uri.parse(uri)
         val id = parsed.lastPathSegment?.toLongOrNull()
+        val volume = parsed.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: MediaStore.VOLUME_EXTERNAL
         val target = if (id != null && android.os.Build.VERSION.SDK_INT >= 29) {
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, id)
+            MediaStore.Files.getContentUri(volume, id)
         } else parsed
         val values = android.content.ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, newName)
             if (newMime.isNotBlank()) put(MediaStore.MediaColumns.MIME_TYPE, newMime)
+            if (newRelativePath.isNotBlank() && android.os.Build.VERSION.SDK_INT >= 29) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, newRelativePath)
+            }
         }
         return try {
             val updated = context.contentResolver.update(target, values, null, null) > 0
@@ -489,9 +502,81 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             false
         }
     }
+    // 所有文件访问（用户 2026-12-12 授权）：像 MX 私密文件夹一样直接移动改名，
+    // 绕开媒体库的目录校验。隐藏落点：同存储卷 MyPlayer/.PRIVATE/原名.myhide
+    fun hasAllFilesAccess(): Boolean =
+        Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+    fun openAllFilesSettings() {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:${context.packageName}")
+                )
+            )
+        }.onFailure {
+            runCatching { context.startActivity(android.content.Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+        }
+    }
+    fun queryDataPath(uri: String): String? = runCatching {
+        context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull()
+    fun volumeRootOf(path: String): String {
+        // /storage/emulated/0/... 或 /storage/XXXX-XXXX/...
+        val parts = path.split('/').filter { it.isNotEmpty() }
+        return when {
+            parts.size >= 3 && parts[0] == "storage" && parts[1] == "emulated" -> "/storage/emulated/${parts[2]}"
+            parts.size >= 2 && parts[0] == "storage" -> "/storage/${parts[1]}"
+            else -> Environment.getExternalStorageDirectory().absolutePath
+        }
+    }
+    fun scanPaths(vararg paths: String) {
+        runCatching { MediaScannerConnection.scanFile(context, paths, null, null) }
+    }
+    // 成功返回记录（uri 换成隐藏文件的 file:// 地址），失败返回 null
+    fun hideByFile(item: LibraryMedia): LibraryMedia? {
+        val sourcePath = queryDataPath(item.uri) ?: run { lastRenameError = "找不到文件路径"; return null }
+        val source = java.io.File(sourcePath)
+        if (!source.exists()) { lastRenameError = "文件不存在"; return null }
+        val dir = java.io.File(volumeRootOf(sourcePath), "MyPlayer/.PRIVATE")
+        if (!dir.exists() && !dir.mkdirs()) { lastRenameError = "无法创建隐藏目录"; return null }
+        runCatching { java.io.File(dir, ".nomedia").createNewFile() }
+        var target = java.io.File(dir, item.name + HIDE_SUFFIX)
+        var suffix = 1
+        while (target.exists()) {
+            target = java.io.File(dir, item.name + "." + suffix + HIDE_SUFFIX)
+            suffix++
+        }
+        val moved = runCatching { source.renameTo(target) }.getOrDefault(false)
+        if (!moved) { lastRenameError = "移动文件失败"; return null }
+        scanPaths(sourcePath, target.absolutePath)
+        return item.copy(uri = android.net.Uri.fromFile(target).toString())
+    }
+    fun unhideByFile(record: LibraryMedia): Boolean {
+        val hiddenPath = android.net.Uri.parse(record.uri).path ?: return false
+        val source = java.io.File(hiddenPath)
+        if (!source.exists()) { lastRenameError = "隐藏文件不存在"; return false }
+        val folder = record.folder.takeIf { it.isNotBlank() && it != "设备媒体" } ?: "Download"
+        val dir = java.io.File(volumeRootOf(hiddenPath), folder)
+        if (!dir.exists() && !dir.mkdirs()) { lastRenameError = "无法创建原目录"; return false }
+        var target = java.io.File(dir, record.name)
+        var suffix = 1
+        while (target.exists()) {
+            val base = record.name.substringBeforeLast('.', record.name)
+            val ext = record.name.substringAfterLast('.', "")
+            target = java.io.File(dir, if (ext.isBlank()) "$base ($suffix)" else "$base ($suffix).$ext")
+            suffix++
+        }
+        val moved = runCatching { source.renameTo(target) }.getOrDefault(false)
+        if (!moved) { lastRenameError = "移回文件失败"; return false }
+        scanPaths(hiddenPath, target.absolutePath)
+        return true
+    }
     fun applyHide(items: List<LibraryMedia>) {
         val succeeded = items.filter { item ->
-            item.name.endsWith(HIDE_SUFFIX) || renameDisplayName(item.uri, item.name + HIDE_SUFFIX, "application/octet-stream")
+            item.name.endsWith(HIDE_SUFFIX) || renameDisplayName(item.uri, item.name + HIDE_SUFFIX, "application/octet-stream", "Download/.myhide")
         }
         if (succeeded.isNotEmpty()) {
             privateRecords = (privateRecords + succeeded).distinctBy { it.uri }
@@ -507,7 +592,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         refreshLibrary()
     }
     fun applyUnhide(items: List<LibraryMedia>) {
-        val succeeded = items.filter { item -> renameDisplayName(item.uri, item.name, item.mime) }
+        val succeeded = items.filter { item -> renameDisplayName(item.uri, item.name, item.mime, item.folder.takeIf { it.isNotBlank() && it != "设备媒体" } ?: "Download") }
         if (succeeded.isNotEmpty()) {
             privateRecords = privateRecords.filter { record -> succeeded.none { it.uri == record.uri } }
             writePrivateRecords(privatePrefs, privateRecords)
@@ -536,8 +621,27 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     fun requestHide(uris: List<String>) {
         val items = allLibrary.filter { it.uri in uris }
         if (items.isEmpty()) return
+        if (!hasAllFilesAccess()) {
+            fileOpMessage = "隐藏需要“所有文件访问”授权，已为你打开系统设置，授权后回来再隐藏一次"
+            openAllFilesSettings()
+            return
+        }
+        val records = items.mapNotNull { hideByFile(it) }
+        if (records.isNotEmpty()) {
+            privateRecords = (privateRecords + records).distinctBy { it.uri }
+            writePrivateRecords(privatePrefs, privateRecords)
+            setPrivate(records.map { it.uri }, true)
+        }
+        val failedCount = items.size - records.size
+        fileOpMessage = when {
+            failedCount == 0 -> "已隐藏 ${records.size} 个文件，移到 MyPlayer/.PRIVATE 并改名，媒体库和相册里也看不到了"
+            records.isEmpty() -> "隐藏失败：$lastRenameError"
+            else -> "已隐藏 ${records.size} 个，$failedCount 个失败：$lastRenameError"
+        }
+        refreshLibrary()
+        return
         // 自己创建的文件可直接改名；其余的收集起来批量申请授权
-        val direct = items.filter { renameDisplayName(it.uri, it.name + HIDE_SUFFIX, "application/octet-stream") }
+        val direct = items.filter { renameDisplayName(it.uri, it.name + HIDE_SUFFIX, "application/octet-stream", "Download/.myhide") }
         val needAuth = items - direct.toSet()
         if (direct.isNotEmpty()) {
             privateRecords = (privateRecords + direct).distinctBy { it.uri }
@@ -557,14 +661,37 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         }
     }
     fun requestUnhide(uris: List<String>) {
-        val records = privateRecords.filter { it.uri in uris }
+        val allRecords = privateRecords.filter { it.uri in uris }
+        val fileRecords = allRecords.filter { it.uri.startsWith("file://") }
+        if (fileRecords.isNotEmpty()) {
+            if (!hasAllFilesAccess()) {
+                fileOpMessage = "移出需要“所有文件访问”授权，已为你打开系统设置，授权后回来再试"
+                openAllFilesSettings()
+                return
+            }
+            val succeeded = fileRecords.filter { unhideByFile(it) }
+            if (succeeded.isNotEmpty()) {
+                privateRecords = privateRecords.filter { record -> succeeded.none { it.uri == record.uri } }
+                writePrivateRecords(privatePrefs, privateRecords)
+                setPrivate(succeeded.map { it.uri }, false)
+            }
+            val failedCount = fileRecords.size - succeeded.size
+            fileOpMessage = when {
+                failedCount == 0 -> "已移出隐藏空间 ${succeeded.size} 个文件，搬回原目录"
+                succeeded.isEmpty() -> "移出失败：$lastRenameError，文件仍在隐藏空间"
+                else -> "已移出 ${succeeded.size} 个，$failedCount 个失败：$lastRenameError"
+            }
+            refreshLibrary()
+            return
+        }
+        val records = allRecords
         val legacy = uris.filter { uri -> records.none { it.uri == uri } }
         if (legacy.isNotEmpty()) setPrivate(legacy, false)
         if (records.isEmpty()) {
             if (legacy.isNotEmpty()) fileOpMessage = "已移出隐藏空间 ${legacy.size} 个文件"
             return
         }
-        val direct = records.filter { renameDisplayName(it.uri, it.name, it.mime) }
+        val direct = records.filter { renameDisplayName(it.uri, it.name, it.mime, it.folder.takeIf { folder -> folder.isNotBlank() && folder != "设备媒体" } ?: "Download") }
         val needAuth = records - direct.toSet()
         if (direct.isNotEmpty()) {
             privateRecords = privateRecords.filter { record -> direct.none { it.uri == record.uri } }
@@ -2300,6 +2427,17 @@ private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, 
         Spacer(Modifier.height(22.dp))
         Text("扫描", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         ListValueRow("文件夹", "选择媒体库中包括的文件夹", "") { onOpenFolders() }
+        val allFilesGranted = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+        ListValueRow("所有文件访问", "私密空间隐藏时直接移动改名文件，需要此授权", if (allFilesGranted) "已授权" else "未授权") {
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        android.net.Uri.parse("package:${context.packageName}")
+                    )
+                )
+            }
+        }
         ListToggleRow("识别 .nomedia", "若文件夹或其上级文件夹中存在\".nomedia\"文件，则从视频列表排除此文件夹中任何媒体文件", respectNomedia) { respectNomedia = it; prefs.edit().putBoolean("respect_nomedia", it).apply(); onRescan() }
         Spacer(Modifier.height(22.dp))
         Text("字幕", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
