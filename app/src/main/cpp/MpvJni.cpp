@@ -29,6 +29,17 @@ static jobject g_surface = nullptr;
 static jobject g_player = nullptr;
 static std::mutex g_mutex;
 
+// 调试模式：最近的 mpv 日志环形缓冲（应用内调试页读取），与 logcat 同源
+static std::mutex g_logMutex;
+static std::vector<std::string> g_recentLogs;
+static std::string g_lastError;
+
+static void appendRecentLog(const std::string &line) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    g_recentLogs.push_back(line);
+    if (g_recentLogs.size() > 200) g_recentLogs.erase(g_recentLogs.begin());
+}
+
 // Native mpv event loop (O-17/O-18). Runs on its own thread, never touches
 // Java UI objects directly and never takes g_mutex: it only calls
 // mpv_wait_event on the handle captured at thread start and, on EOF,
@@ -64,6 +75,12 @@ static void handleLogMessage(mpv_event_log_message *msg) {
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
     __android_log_print(prio, "MyPlayerMPV", "[%s] %s",
                         msg->prefix ? msg->prefix : "mpv", text.c_str());
+    appendRecentLog(std::string("[") + (msg->level ? msg->level : "?") + "][" +
+                    (msg->prefix ? msg->prefix : "mpv") + "] " + text);
+    if (prio == ANDROID_LOG_ERROR) {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        g_lastError = text;
+    }
 }
 
 // Called on the native event thread when playback reaches end-of-file.
@@ -113,6 +130,12 @@ static void eventLoop(mpv_handle *handle) {
                 if (endFile && endFile->reason == MPV_END_FILE_REASON_EOF) {
                     LOGI("end of file reached");
                     notifyEofReached();
+                } else if (endFile && endFile->reason == MPV_END_FILE_REASON_ERROR) {
+                    std::string message = std::string("load failed: ") + mpv_error_string(endFile->error);
+                    LOGE("%s", message.c_str());
+                    appendRecentLog("[error][player] " + message);
+                    std::lock_guard<std::mutex> lock(g_logMutex);
+                    g_lastError = message;
                 }
                 break;
             }
@@ -199,6 +222,11 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject thi
     mpv_set_option_string(g_mpv, "keep-open", "yes");
     mpv_set_option_string(g_mpv, "input-default-bindings", "no");
     mpv_set_option_string(g_mpv, "osc", "no");
+    // 网络播放：开缓存并带浏览器 UA，提高直链拉流成功率
+    mpv_set_option_string(g_mpv, "cache", "yes");
+    mpv_set_option_string(g_mpv, "demuxer-max-bytes", "64MiB");
+    mpv_set_option_string(g_mpv, "user-agent",
+                          "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
     // Screenshot target (PlayerScreen issues the "screenshot" command):
     // /storage/emulated/0/Pictures/MyPlayer, created here if missing.
     mkdirs(kScreenshotDir);
@@ -213,7 +241,14 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject thi
 
     // O-17: route mpv's own log (decode/VO errors included) to logcat and
     // start the event loop that also delivers EOF (O-18).
-    int logResult = mpv_request_log_messages(g_mpv, "all=info");
+    {
+        std::lock_guard<std::mutex> logLock(g_logMutex);
+        g_recentLogs.clear();
+        g_lastError.clear();
+    }
+    // 注意：这里只接受级别名（"info"），"all=info" 是 msg-level 选项的格式，
+    // 传错会 invalid parameter，mpv 日志一条都接不出来（2026-12-12 实测）。
+    int logResult = mpv_request_log_messages(g_mpv, "info");
     if (logResult < 0) {
         LOGE("mpv_request_log_messages failed: %s", mpv_error_string(logResult));
     }
@@ -473,6 +508,25 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeDestroy(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     destroyMpvLocked(env);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeGetRecentLogs(JNIEnv *env, jobject) {
+    std::string joined;
+    {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        for (const auto &line : g_recentLogs) {
+            joined += line;
+            joined += '\n';
+        }
+    }
+    return env->NewStringUTF(joined.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativeGetLastError(JNIEnv *env, jobject) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    return env->NewStringUTF(g_lastError.c_str());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
