@@ -323,34 +323,6 @@ fun PlayerScreen(
     DisposableEffect(uri) {
         onDispose { runCatching { previewRetrieverHolder[0]?.release() } }
     }
-    LaunchedEffect(scrubbing, scrubPreviewTime) {
-        if (!scrubbing || scrubPreviewTime < 0f) return@LaunchedEffect
-        // 限流：手指停顿约 120ms 才抽帧，快速拖过不抽
-        delay(120)
-        val target = scrubPreviewTime
-        val bucket = (target / 2f).toInt()
-        previewCache[bucket]?.let { scrubPreviewBitmap = it; return@LaunchedEffect }
-        val bitmap = withContext(Dispatchers.IO) {
-            previewMutex.withLock {
-                runCatching {
-                    val retriever = previewRetrieverHolder[0] ?: android.media.MediaMetadataRetriever()
-                        .apply { setDataSource(context, android.net.Uri.parse(uri)) }
-                        .also { previewRetrieverHolder[0] = it }
-                    retriever.getFrameAtTime((target * 1_000_000f).toLong(), android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?.let { frame ->
-                            val scaledHeight = (320f * frame.height / frame.width.coerceAtLeast(1)).toInt().coerceAtLeast(1)
-                            android.graphics.Bitmap.createScaledBitmap(frame, 320, scaledHeight, true)
-                        }
-                }.getOrNull()
-            }
-        }
-        if (bitmap != null) {
-            if (previewCache.size >= 24) previewCache.remove(previewCache.keys.first())
-            previewCache[bucket] = bitmap
-            // 抽帧期间手指已拖远就别覆盖当前预览
-            if (scrubbing && kotlin.math.abs(scrubPreviewTime - target) < 2f) scrubPreviewBitmap = bitmap
-        }
-    }
     var aspectMode by remember { mutableIntStateOf(0) }
     var moreExpanded by remember { mutableStateOf(false) }
     var moreSub by remember { mutableStateOf<String?>(null) }
@@ -391,6 +363,40 @@ fun PlayerScreen(
     }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
+    // 预览抽帧：进度条拖动与横滑快进共用。拖动中每 150ms 抽一帧跟手指走（允许慢一截），不等停顿
+    LaunchedEffect(scrubbing, seekPreview >= 0f) {
+        while (scrubbing || seekPreview >= 0f) {
+            val target = if (scrubbing) scrubPreviewTime else seekPreview
+            if (target >= 0f) {
+                val bucket = target.toInt()
+                val cached = previewCache[bucket]
+                if (cached != null) {
+                    scrubPreviewBitmap = cached
+                } else {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        previewMutex.withLock {
+                            runCatching {
+                                val retriever = previewRetrieverHolder[0] ?: android.media.MediaMetadataRetriever()
+                                    .apply { setDataSource(context, android.net.Uri.parse(uri)) }
+                                    .also { previewRetrieverHolder[0] = it }
+                                retriever.getFrameAtTime((target * 1_000_000f).toLong(), android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?.let { frame ->
+                                        val scaledHeight = (320f * frame.height / frame.width.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+                                        android.graphics.Bitmap.createScaledBitmap(frame, 320, scaledHeight, true)
+                                    }
+                            }.getOrNull()
+                        }
+                    }
+                    if (bitmap != null) {
+                        if (previewCache.size >= 24) previewCache.remove(previewCache.keys.first())
+                        previewCache[bucket] = bitmap
+                        scrubPreviewBitmap = bitmap
+                    }
+                }
+            }
+            delay(150)
+        }
+    }
     LaunchedEffect(gestureHint, seekPreview, gestureHintDurationMs, longPressBoosting) {
         if (gestureHint.isNotBlank() && seekPreview < 0f && !longPressBoosting) {
             delay(gestureHintDurationMs)
@@ -794,10 +800,18 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, playing, infoPanelVisible, moreExpanded) {
-        if (controlsVisible && playing && !infoPanelVisible && !moreExpanded) {
+    LaunchedEffect(controlsVisible, playing, infoPanelVisible, moreExpanded, scrubbing) {
+        // 拖进度条期间不自动隐藏，否则松手事件丢了、预览框会赖在画面上
+        if (controlsVisible && playing && !infoPanelVisible && !moreExpanded && !scrubbing) {
             delay(4500)
             controlsVisible = false
+        }
+    }
+    // 保险：控制栏一旦隐藏，清掉拖动状态，预览框不残留
+    LaunchedEffect(controlsVisible) {
+        if (!controlsVisible && scrubbing) {
+            scrubbing = false
+            scrubPreviewTime = -1f
         }
     }
     // 更多一排展开后 5 秒自动收回；点进定时子项后重新计时
@@ -1082,19 +1096,40 @@ fun PlayerScreen(
                 Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(18.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (seekPreview >= 0f) {
+                    val bitmap = scrubPreviewBitmap
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.width(220.dp).aspectRatio(videoAspect.coerceIn(0.5f, 2.4f)).clip(RoundedCornerShape(10.dp))
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
                 Text(gestureHint, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (seekPreview >= 0f) {
                     Spacer(Modifier.height(10.dp))
-                    Slider(value = if (duration > 0f) seekPreview.coerceIn(0f, duration) else 0f,
-                        onValueChange = {}, valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
-                        modifier = Modifier.width(220.dp))
+                    // 细线进度条，与底部同款：3dp 线 + 主题色已播部分 + 小竖条滑块
+                    val seekFrac = if (duration > 0f) (seekPreview / duration).coerceIn(0f, 1f) else 0f
+                    Box(Modifier.width(220.dp).height(14.dp), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .42f)))
+                        Box(Modifier.fillMaxWidth(seekFrac).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Accent))
+                        Box(
+                            Modifier.fillMaxWidth(seekFrac).height(14.dp),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Box(Modifier.size(4.dp, 14.dp).background(Accent, RoundedCornerShape(2.dp)))
+                        }
+                    }
                     Text("${formatTime(seekPreview)} / ${formatTime(duration)}", color = Color.White, fontSize = 12.sp)
                 }
             }
         }
 
         // 进度条拖动预览图：跟随滑块位置，抽不到帧时只显示时间
-        if (scrubbing && duration > 0f) {
+        if (scrubbing && controlsVisible && duration > 0f) {
             val previewFrac = (scrubPreviewTime / duration).coerceIn(0f, 1f)
             val previewWidth = 168.dp
             val previewOffsetX = ((maxWidth - previewWidth - 16.dp) * previewFrac).coerceIn(8.dp, maxWidth - previewWidth - 8.dp)

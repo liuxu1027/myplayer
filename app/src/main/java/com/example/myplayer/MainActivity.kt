@@ -467,17 +467,31 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     // 移出时改回原名。改名需要系统授权（createWriteRequest 批量弹一次）。
     var pendingHide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var pendingUnhide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
-    fun renameDisplayName(uri: String, newName: String): Boolean {
-        val values = android.content.ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
+    var lastRenameError by remember { mutableStateOf("") }
+    fun renameDisplayName(uri: String, newName: String, newMime: String): Boolean {
+        // 走文件集合 uri 改名并同步改 MIME：用视频集合 uri 把扩展名改成非视频会被媒体库拒绝
+        // （授权通过了改名仍失败，2026-12-12 实测）
+        val parsed = android.net.Uri.parse(uri)
+        val id = parsed.lastPathSegment?.toLongOrNull()
+        val target = if (id != null && android.os.Build.VERSION.SDK_INT >= 29) {
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, id)
+        } else parsed
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, newName)
+            if (newMime.isNotBlank()) put(MediaStore.MediaColumns.MIME_TYPE, newMime)
+        }
         return try {
-            context.contentResolver.update(android.net.Uri.parse(uri), values, null, null) > 0
+            val updated = context.contentResolver.update(target, values, null, null) > 0
+            if (!updated) lastRenameError = "媒体库没有更新任何行"
+            updated
         } catch (e: Exception) {
+            lastRenameError = e.localizedMessage ?: e.javaClass.simpleName
             false
         }
     }
     fun applyHide(items: List<LibraryMedia>) {
         val succeeded = items.filter { item ->
-            item.name.endsWith(HIDE_SUFFIX) || renameDisplayName(item.uri, item.name + HIDE_SUFFIX)
+            item.name.endsWith(HIDE_SUFFIX) || renameDisplayName(item.uri, item.name + HIDE_SUFFIX, "application/octet-stream")
         }
         if (succeeded.isNotEmpty()) {
             privateRecords = (privateRecords + succeeded).distinctBy { it.uri }
@@ -487,13 +501,13 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val failed = items.size - succeeded.size
         fileOpMessage = when {
             failed == 0 -> "已隐藏 ${succeeded.size} 个文件，媒体库和相册里也看不到了"
-            succeeded.isEmpty() -> "隐藏失败：系统未授权改名"
-            else -> "已隐藏 ${succeeded.size} 个，$failed 个未授权改名"
+            succeeded.isEmpty() -> "隐藏失败：$lastRenameError"
+            else -> "已隐藏 ${succeeded.size} 个，$failed 个失败：$lastRenameError"
         }
         refreshLibrary()
     }
     fun applyUnhide(items: List<LibraryMedia>) {
-        val succeeded = items.filter { item -> renameDisplayName(item.uri, item.name) }
+        val succeeded = items.filter { item -> renameDisplayName(item.uri, item.name, item.mime) }
         if (succeeded.isNotEmpty()) {
             privateRecords = privateRecords.filter { record -> succeeded.none { it.uri == record.uri } }
             writePrivateRecords(privatePrefs, privateRecords)
@@ -502,8 +516,8 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val failed = items.size - succeeded.size
         fileOpMessage = when {
             failed == 0 -> "已移出隐藏空间 ${succeeded.size} 个文件"
-            succeeded.isEmpty() -> "移出失败：系统未授权改名，文件仍在隐藏空间"
-            else -> "已移出 ${succeeded.size} 个，$failed 个未授权改名"
+            succeeded.isEmpty() -> "移出失败：$lastRenameError，文件仍在隐藏空间"
+            else -> "已移出 ${succeeded.size} 个，$failed 个失败：$lastRenameError"
         }
         refreshLibrary()
     }
@@ -523,7 +537,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val items = allLibrary.filter { it.uri in uris }
         if (items.isEmpty()) return
         // 自己创建的文件可直接改名；其余的收集起来批量申请授权
-        val direct = items.filter { renameDisplayName(it.uri, it.name + HIDE_SUFFIX) }
+        val direct = items.filter { renameDisplayName(it.uri, it.name + HIDE_SUFFIX, "application/octet-stream") }
         val needAuth = items - direct.toSet()
         if (direct.isNotEmpty()) {
             privateRecords = (privateRecords + direct).distinctBy { it.uri }
@@ -550,7 +564,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             if (legacy.isNotEmpty()) fileOpMessage = "已移出隐藏空间 ${legacy.size} 个文件"
             return
         }
-        val direct = records.filter { renameDisplayName(it.uri, it.name) }
+        val direct = records.filter { renameDisplayName(it.uri, it.name, it.mime) }
         val needAuth = records - direct.toSet()
         if (direct.isNotEmpty()) {
             privateRecords = privateRecords.filter { record -> direct.none { it.uri == record.uri } }
