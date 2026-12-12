@@ -42,6 +42,8 @@ class MpvPlayer {
     private external fun nativeGetDouble(property: String): Double
     private external fun nativeGetString(property: String): String?
     private external fun nativeGetPaused(): Boolean
+    private external fun nativeGetRecentLogs(): String
+    private external fun nativeGetLastError(): String
     private external fun nativeDestroy()
 
     /**
@@ -126,6 +128,12 @@ class MpvPlayer {
     fun numericProperty(property: String): Double = if (initialized) nativeGetDouble(property) else -1.0
     fun stringProperty(property: String): String = if (initialized) nativeGetString(property).orEmpty() else ""
     fun isPaused(): Boolean = initialized && nativeGetPaused()
+
+    /** 调试模式：最近的 mpv 日志（最多 200 行），与 logcat 同源。 */
+    fun recentLogs(): String = if (initialized) nativeGetRecentLogs() else ""
+
+    /** 最近一次 mpv 错误（加载失败等），没有则为空。 */
+    fun lastError(): String = if (initialized) nativeGetLastError() else ""
 
     fun release() {
         if (initialized) nativeDestroy()
