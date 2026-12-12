@@ -53,7 +53,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -126,6 +129,10 @@ fun PlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
+    // 加载/缓冲/失败提示（网络播放尤其需要，本地文件一般一闪而过）
+    var buffering by remember(uri) { mutableStateOf(false) }
+    var bufferingPercent by remember(uri) { mutableIntStateOf(0) }
+    var loadFailed by remember(uri) { mutableStateOf(false) }
     var videoAspect by remember { mutableFloatStateOf(16f / 9f) }
     var videoWidth by remember { mutableIntStateOf(0) }
     var videoHeight by remember { mutableIntStateOf(0) }
@@ -613,7 +620,6 @@ fun PlayerScreen(
             player.setProperty("deband", prefs.getString("deband", "no") ?: "no")
             // 高级画面：HDR / 缩放 / 平滑运动 / 色彩管理 / 截屏（滤镜类的裁剪降噪在 applyVideoFilters 里拼）
             player.setProperty("tone-mapping", prefs.getString("tone-mapping", "auto") ?: "auto")
-            player.setProperty("gamut-mapping", prefs.getString("gamut-mapping", "auto") ?: "auto")
             player.setProperty("target-peak", prefs.getString("target-peak", "auto") ?: "auto")
             player.setProperty("hdr-compute-peak", prefs.getString("hdr-compute-peak", "no") ?: "no")
             player.setProperty("scale", prefs.getString("scale", "bilinear") ?: "bilinear")
@@ -662,7 +668,6 @@ fun PlayerScreen(
             player.setProperty("sub-justify", prefs.getString("sub-justify", "auto") ?: "auto")
             player.setProperty("sub-blur", prefs.getString("sub-blur", "0") ?: "0")
             player.setProperty("sub-spacing", prefs.getString("sub-spacing", "0") ?: "0")
-            player.setProperty("ass-style-override", prefs.getString("ass-style-override", "no") ?: "no")
             player.setProperty("secondary-sid", prefs.getString("secondary-sid", "no") ?: "no")
             player.setProperty("speed", prefs.getString("speed", "1.0") ?: "1.0")
             player.setProperty("video-aspect-override", prefs.getString("video-aspect-override", "no") ?: "no")
@@ -709,6 +714,12 @@ fun PlayerScreen(
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
+    // 加载超时判定：20 秒还没拿到时长，判定加载失败并显示 mpv 错误
+    LaunchedEffect(uri) {
+        delay(20_000)
+        if (duration <= 0f) loadFailed = true
+    }
+
     LaunchedEffect(ready, surfaceReady, uri) {
         if (ready && surfaceReady && !mediaLoadStarted) {
             mediaLoadStarted = true
@@ -734,7 +745,12 @@ fun PlayerScreen(
         while (initState == 1) {
             val d = player.duration()
             val p = player.timePosition()
-            if (d > 0.0) duration = d.toFloat()
+            if (d > 0.0) {
+                duration = d.toFloat()
+                loadFailed = false
+            }
+            buffering = player.stringProperty("paused-for-cache") == "yes"
+            if (buffering) bufferingPercent = player.numericProperty("cache-buffering-state").toInt().coerceIn(0, 100)
             if (p >= 0.0) {
                 // 拖进度条期间不覆盖滑块位置，否则每秒被轮询拽回去
                 if (!scrubbing) position = p.toFloat().coerceAtMost(duration)
@@ -1264,6 +1280,45 @@ fun PlayerScreen(
                         modifier = Modifier.align(Alignment.Center).padding(12.dp))
                 }
 
+                // 加载/缓冲/失败提示：不再黑屏干等
+                if (loadFailed && duration <= 0f) {
+                    Column(
+                        Modifier.align(Alignment.Center)
+                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("加载失败", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        val error = player.lastError()
+                        if (error.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(error, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("检查网络或代理设置，点 ⓘ 可看调试日志", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                    }
+                } else if (ready && duration <= 0f) {
+                    Column(
+                        Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(color = Color.White)
+                        Spacer(Modifier.height(10.dp))
+                        Text("正在加载…", color = Color.White, fontSize = 14.sp)
+                    }
+                } else if (buffering) {
+                    Column(
+                        Modifier.align(Alignment.Center)
+                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(color = Color.White)
+                        Spacer(Modifier.height(8.dp))
+                        Text("缓冲中 $bufferingPercent%", color = Color.White, fontSize = 13.sp)
+                    }
+                }
+
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     // 播放控制（上一曲/播放暂停/下一曲）在时间线上方
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1385,6 +1440,28 @@ fun PlayerScreen(
             val decoder = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).getString("hwdec", "auto-safe") ?: "auto-safe"
             val decoderLabel = if (displayName.substringAfterLast('.', "").lowercase() in listOf("mkv", "webm")) "软件解码（容器兼容策略）" else when (decoder) { "no" -> "软件解码"; "auto" -> "自动硬件解码"; "auto-safe" -> "安全自动解码"; else -> decoder }
             PlayerInfoRow("解码偏好", decoderLabel)
+            HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .14f))
+            // 调试模式：mpv 最近日志，黑屏/播不了时看这里，可复制发出来定位
+            var debugLogs by remember { mutableStateOf("") }
+            LaunchedEffect(infoPanelVisible) {
+                while (infoPanelVisible) {
+                    debugLogs = player.recentLogs()
+                    delay(1000)
+                }
+            }
+            val clipboard = LocalClipboardManager.current
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("调试日志", color = PlayerAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("复制", color = PlayerAccent, fontSize = 12.sp,
+                    modifier = Modifier.clickable { clipboard.setText(AnnotatedString(debugLogs)) }.padding(6.dp))
+            }
+            Text(
+                debugLogs.ifBlank { "暂无日志" },
+                color = AppTheme.colors.text.copy(alpha = 0.85f),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 13.sp
+            )
         }
         }
     }
