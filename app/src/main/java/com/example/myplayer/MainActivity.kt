@@ -1676,20 +1676,9 @@ private fun FileSection(
                 FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(value) })
             }
         }
-        if (selectedUris.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            SelectionBar(
-                count = selectedUris.size,
-                onRename = { renameTarget = media.firstOrNull { it.uri == selectedUris.first() } },
-                onMove = { showMoveDialog = true },
-                onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
-                onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
-                onClear = { selectedUris = emptySet() }
-            )
-        }
         if (visibleCount == 0) {
             Column(
-                Modifier.fillMaxSize(),
+                Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -1701,7 +1690,7 @@ private fun FileSection(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 20.dp)
             ) {
                 grouped.forEach { (folder, folderItems) ->
@@ -1821,6 +1810,18 @@ private fun FileSection(
                     }
                 }
             }
+        }
+        // 固定在列表下方的操作栏：选择项目时不插入列表顶部，不改变项目原有位置。
+        if (selectedUris.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            SelectionBar(
+                count = selectedUris.size,
+                onRename = { renameTarget = media.firstOrNull { it.uri == selectedUris.first() } },
+                onMove = { showMoveDialog = true },
+                onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
+                onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
+                onClear = { selectedUris = emptySet() }
+            )
         }
     }
     folderAction?.let { folder -> AlertDialog(onDismissRequest = { folderAction = null }, title = { Text("文件夹操作") }, text = { Text(folder) }, confirmButton = { TextButton(onClick = { val uris = media.filter { it.folder == folder }.map { it.uri }; folderAction = null; requestDelete(uris) }) { Text("删除文件夹内容", color = Color(0xFFFF7777)) } }, dismissButton = { Row { TextButton(onClick = { onExcludeFolder(folder); folderAction = null }) { Text("排除此文件夹") }; TextButton(onClick = { folderAction = null }) { Text("取消") } } }, containerColor = Panel, titleContentColor = AppTheme.colors.text, textContentColor = Muted) }
@@ -2349,11 +2350,11 @@ private fun NetworkScreen(modifier: Modifier = Modifier, onPlay: (String) -> Uni
             return
         }
         error = null
-        history = (listOf(trimmed) + history.filterNot { it == trimmed }).take(10)
+        history = listOf(trimmed) + history.filterNot { it == trimmed }
         prefs.edit().putString("items", writeStringList(history)).apply()
         onPlay(trimmed)
     }
-    Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("网络播放", color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text("输入媒体地址直接播放，支持 HTTP / HTTPS / FTP", color = Muted, fontSize = 13.sp)
