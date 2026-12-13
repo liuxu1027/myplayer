@@ -291,7 +291,7 @@ fun findBestSubtitleMatch(files: List<SubtitleFile>, videoBaseName: String): Sub
 fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
     val result = mutableListOf<LibraryMedia>()
     val collection = MediaStore.Files.getContentUri("external")
-    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE, MediaStore.Video.VideoColumns.WIDTH, MediaStore.Video.VideoColumns.HEIGHT)
+    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE, MediaStore.Video.VideoColumns.WIDTH, MediaStore.Video.VideoColumns.HEIGHT, MediaStore.MediaColumns.VOLUME_NAME)
     val selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=? OR " + MediaStore.Files.FileColumns.MEDIA_TYPE + "=?"
     val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO.toString())
     runCatching {
@@ -309,7 +309,12 @@ fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
                 val id = cursor.getLong(idCol)
                 val name = cursor.getString(nameCol) ?: "未命名媒体"
                 val mime = cursor.getString(mimeCol) ?: ""
-                val folder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
+                val relativeFolder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
+                // 区分存储卷：内置保持相对路径（兼容已存的排除名单），内存卡用绝对路径
+                val volumeCol = cursor.getColumnIndex(MediaStore.MediaColumns.VOLUME_NAME)
+                val volume = if (volumeCol >= 0) cursor.getString(volumeCol) else null
+                val folder = if (volume.isNullOrBlank() || volume == "external_primary" || relativeFolder == "设备媒体") relativeFolder
+                    else "/storage/$volume/$relativeFolder"
                 val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
                 val modified = if (modifiedCol >= 0) cursor.getLong(modifiedCol) else 0L
                 val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L

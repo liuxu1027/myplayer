@@ -277,7 +277,11 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     var nomediaFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var settingsPage by remember { mutableStateOf("main") }
     fun applyLibraryFilter() {
-        library = allLibrary.filter { item -> item.folder !in hiddenFolders && item.folder !in removedFolders && item.folder !in nomediaFolders && item.uri !in privateUris }
+        fun excluded(folder: String, set: Set<String>) = set.any { folder == it || folder.startsWith("$it/") }
+        library = allLibrary.filter { item ->
+            !excluded(item.folder, hiddenFolders) && !excluded(item.folder, removedFolders) &&
+                item.folder !in nomediaFolders && item.uri !in privateUris
+        }
     }
     fun setPrivate(uris: List<String>, hidden: Boolean) {
         privateUris = if (hidden) privateUris + uris else privateUris - uris.toSet()
@@ -312,8 +316,19 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     fun refreshLibrary() {
         if (scanning) return
         scope.launch {
-            scanning = true
+                        scanning = true
             scanMessage = "正在扫描媒体库…"
+            try {
+            withContext(Dispatchers.IO) {
+                val roots = mutableListOf(Environment.getExternalStorageDirectory().absolutePath)
+                runCatching {
+                    context.getExternalFilesDirs(null).forEach { dir ->
+                        dir?.absolutePath?.substringBefore("/Android/")?.let { if (it !in roots) roots.add(it) }
+                    }
+                }
+                runCatching { MediaScannerConnection.scanFile(context, roots.toTypedArray(), null, null) }
+                delay(1500)
+            }
             val (scanned, nomedia) = withContext(Dispatchers.IO) {
                 val scanned = scanMediaLibrary(context)
                 val respectNomedia = context.getSharedPreferences("list_settings", android.content.Context.MODE_PRIVATE).getBoolean("respect_nomedia", true)
@@ -366,7 +381,9 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             }
             applyLibraryFilter()
             scanMessage = "已扫描 ${library.size} 个媒体文件"
-            scanning = false
+            } finally {
+                scanning = false
+            }
         }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -614,7 +631,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val source = java.io.File(hiddenPath)
         if (!source.exists()) { lastRenameError = "隐藏文件不存在"; return false }
         val folder = record.folder.takeIf { it.isNotBlank() && it != "设备媒体" } ?: "Download"
-        val dir = java.io.File(volumeRootOf(hiddenPath), folder)
+        val dir = if (folder.startsWith("/storage/")) java.io.File(folder) else java.io.File(volumeRootOf(hiddenPath), folder)
         if (!dir.exists() && !dir.mkdirs()) { lastRenameError = "无法创建原目录"; return false }
         var target = java.io.File(dir, record.name)
         var suffix = 1
@@ -875,6 +892,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     onOpenSetting = openSetting,
                     library = library,
                     privateUris = privateUris,
+                    privateNames = privateRecords.map { it.name }.toSet(),
                     onOpenPrivateSpace = { selectedTab = "隐藏空间" },
                     onResetPrivatePin = { resetPrivatePin() },
                     onHideMedia = { requestHide(it) },
@@ -945,6 +963,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     onOpenSetting = openSetting,
                     library = library,
                     privateUris = privateUris,
+                    privateNames = privateRecords.map { it.name }.toSet(),
                     onOpenPrivateSpace = { selectedTab = "隐藏空间" },
                     onResetPrivatePin = { resetPrivatePin() },
                     onHideMedia = { requestHide(it) },
@@ -1145,6 +1164,7 @@ private fun HomeScreen(
     onOpenSetting: (String) -> Unit = {},
     library: List<LibraryMedia> = emptyList(),
     privateUris: Set<String> = emptySet(),
+    privateNames: Set<String> = emptySet(),
     onOpenPrivateSpace: () -> Unit = {},
     onResetPrivatePin: () -> Unit = {},
     onHideMedia: (List<String>) -> Unit = {},
@@ -1179,7 +1199,7 @@ private fun HomeScreen(
     var spaceName by remember { mutableStateOf("") }
     // 继续播放：优先用单条最近记录（每 5 秒更新）；没有时用记录里的最新一条
     // 隐藏空间的影片不出现在首页：最近播放是私密影片时，顺延到最新一条非私密记录
-    val lastPlayed: Triple<String, String, Float>? = if (recentUri != null && recentUri !in privateUris) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.filter { it.first !in privateUris }.firstOrNull()
+    val lastPlayed: Triple<String, String, Float>? = if (recentUri != null && recentUri !in privateUris && (recentName ?: "") !in privateNames) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.filter { it.first !in privateUris && it.second !in privateNames }.firstOrNull()
     var showHistory by remember { mutableStateOf(false) }
     var showHiddenMenu by remember { mutableStateOf(false) }
     var pinMode by remember { mutableStateOf<String?>(null) }
@@ -1324,7 +1344,7 @@ private fun HomeScreen(
         AlertDialog(onDismissRequest = { showHistory = false }, title = { Text("播放记录") },
             text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 if (history.isEmpty()) Text("还没有播放记录", color = Muted)
-                history.filter { it.first !in privateUris }.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                history.filter { it.first !in privateUris && it.second !in privateNames }.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).combinedClickable(
                         onClick = { showHistory = false; onPlayHistory(item.first, (item.third * 1000).toLong()) },
                         onLongClick = { library.firstOrNull { it.uri == item.first }?.let { actionTarget = it } }
@@ -2646,14 +2666,16 @@ private fun folderHasNomedia(folder: String): Boolean {
     val root = android.os.Environment.getExternalStorageDirectory().path
     var path = folder.trimEnd('/')
     while (true) {
-        if (java.io.File("$root/$path/.nomedia").exists()) return true
-        if (path.isEmpty()) return false
+        val dir = if (path.startsWith("/storage/")) path else "$root/$path"
+        if (java.io.File("$dir/.nomedia").exists()) return true
+        if (path.isEmpty() || path == "/storage") return false
         path = path.substringBeforeLast('/', "")
     }
 }
 
 // 文件夹在列表里显示的绝对路径（媒体库文件夹是 MediaStore 的 RELATIVE_PATH）
 private fun folderDisplayPath(folder: String): String {
+    if (folder.startsWith("/storage/")) return folder
     val root = android.os.Environment.getExternalStorageDirectory().path
     return if (folder == "设备媒体" || folder.isBlank()) root else "$root/$folder"
 }
