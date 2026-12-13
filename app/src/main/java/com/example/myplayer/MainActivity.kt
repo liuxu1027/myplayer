@@ -389,7 +389,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val valid = stored.filterNot { it.first in removed }
         val editor = prefs.edit()
         if (valid.size != stored.size) editor.putString("items", writePlaybackHistory(valid))
-        if (prefs.getString("uri", null) in removed) {
+        if (prefs.getString("uri", null)?.let { it in removed } == true) {
             editor.remove("uri").remove("name").remove("position").remove("duration")
         }
         editor.apply()
