@@ -1133,6 +1133,13 @@ private fun HomeScreen(
         recentName = recentPrefs.getString("name", "最近播放")
         recentPosition = recentPrefs.getFloat("position", 0f)
     }
+    // 媒体库扫描/删除完成后同步刷新首页的最近播放状态。
+    LaunchedEffect(library) {
+        recentUri = recentPrefs.getString("uri", null)
+        recentName = recentPrefs.getString("name", "最近播放")
+        recentPosition = recentPrefs.getFloat("position", 0f)
+        history = readPlaybackHistory(recentPrefs.getString("items", "[]"))
+    }
     val spacePrefs = remember { context.getSharedPreferences("media_spaces", android.content.Context.MODE_PRIVATE) }
     var customSpaces by remember { mutableStateOf(spacePrefs.getStringSet("custom", emptySet())?.toList() ?: emptyList()) }
     var addSpace by remember { mutableStateOf(false) }
