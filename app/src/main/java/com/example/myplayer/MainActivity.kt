@@ -322,6 +322,30 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             }
             allLibrary = scanned
             nomediaFolders = nomedia
+
+            // 清理失效的本地播放历史。网络地址不做存在性检查，避免误删网络播放记录。
+            withContext(Dispatchers.IO) {
+                val prefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+                fun localUriStillExists(value: String): Boolean? {
+                    val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return null
+                    return when (uri.scheme) {
+                        "file" -> runCatching { java.io.File(uri.path ?: return@runCatching false).exists() }.getOrNull()
+                        "content" -> runCatching {
+                            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+                        }.getOrNull()
+                        else -> null // http/https/ftp 等远程地址保留
+                    }
+                }
+                val stored = readPlaybackHistory(prefs.getString("items", "[]"))
+                val validHistory = stored.filter { entry -> localUriStillExists(entry.first) != false }
+                if (validHistory.size != stored.size) {
+                    prefs.edit().putString("items", writePlaybackHistory(validHistory)).apply()
+                }
+                val latestUri = prefs.getString("uri", null)
+                if (latestUri != null && localUriStillExists(latestUri) == false) {
+                    prefs.edit().remove("uri").remove("name").remove("position").remove("duration").apply()
+                }
+            }
             // 清理已被删除的改名隐藏记录（文件不存在时查询返回空）
             if (privateRecords.isNotEmpty()) {
                 val alive = withContext(Dispatchers.IO) {
