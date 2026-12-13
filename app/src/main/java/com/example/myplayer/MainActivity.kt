@@ -1128,6 +1128,7 @@ private fun HomeScreen(
     var recentUri by remember { mutableStateOf(recentPrefs.getString("uri", null)) }
     var recentName by remember { mutableStateOf(recentPrefs.getString("name", "最近播放")) }
     var recentPosition by remember { mutableFloatStateOf(recentPrefs.getFloat("position", 0f)) }
+    var history by remember { mutableStateOf(readPlaybackHistory(recentPrefs.getString("items", "[]"))) }
     LaunchedEffect(Unit) {
         recentUri = recentPrefs.getString("uri", null)
         recentName = recentPrefs.getString("name", "最近播放")
@@ -1145,7 +1146,6 @@ private fun HomeScreen(
     var addSpace by remember { mutableStateOf(false) }
     var deleteSpace by remember { mutableStateOf<String?>(null) }
     var spaceName by remember { mutableStateOf("") }
-    var history by remember { mutableStateOf(readPlaybackHistory(recentPrefs.getString("items", "[]"))) }
     // 继续播放：优先用单条最近记录（每 5 秒更新）；没有时用记录里的最新一条
     // 隐藏空间的影片不出现在首页：最近播放是私密影片时，顺延到最新一条非私密记录
     val lastPlayed: Triple<String, String, Float>? = if (recentUri != null && recentUri !in privateUris) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.filter { it.first !in privateUris }.firstOrNull()
