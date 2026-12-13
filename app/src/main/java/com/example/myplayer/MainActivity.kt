@@ -376,32 +376,57 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     // Round-2：删除与改名提升到 MyPlayerApp，供文件页与分类直达页共用
     var fileOpMessage by remember { mutableStateOf<String?>(null) }
     var pendingAuthDeletes by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var pendingDeleteUris by remember { mutableStateOf<List<String>>(emptyList()) }
     var pendingAuthSender by remember { mutableStateOf<android.content.IntentSender?>(null) }
+
+    // 删除确认后立即同步清理播放历史，不再依赖媒体库扫描或 ContentResolver 二次查询。
+    // 这样即使删除后原 content:// URI 已失效、查询抛错，历史记录也不会残留。
+    fun cleanupDeletedPlaybackHistory(deletedUris: List<String>) {
+        val removed = deletedUris.toSet()
+        if (removed.isEmpty()) return
+        val prefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+        val stored = readPlaybackHistory(prefs.getString("items", "[]"))
+        val valid = stored.filterNot { it.first in removed }
+        val editor = prefs.edit()
+        if (valid.size != stored.size) editor.putString("items", writePlaybackHistory(valid))
+        if (prefs.getString("uri", null) in removed) {
+            editor.remove("uri").remove("name").remove("position").remove("duration")
+        }
+        editor.apply()
+    }
+
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             var queue = pendingAuthDeletes
+            val deletedNow = mutableListOf<String>()
             var blockedSender: android.content.IntentSender? = null
             while (queue.isNotEmpty()) {
                 val next = queue.first()
-                queue = queue.drop(1)
                 try {
-                    context.contentResolver.delete(next, null, null)
+                    if (context.contentResolver.delete(next, null, null) > 0) deletedNow += next.toString()
+                    queue = queue.drop(1)
                 } catch (security: android.app.RecoverableSecurityException) {
                     blockedSender = security.userAction.actionIntent.intentSender
                     break
                 } catch (e: Exception) {
+                    queue = queue.drop(1)
                 }
             }
+            cleanupDeletedPlaybackHistory(deletedNow)
             pendingAuthDeletes = queue
             if (blockedSender != null) {
                 pendingAuthSender = blockedSender
             } else {
+                // Android 11+ 的系统删除请求在授权成功后已完成；Android 10 的授权队列在此逐项重试。
+                cleanupDeletedPlaybackHistory(pendingDeleteUris)
+                pendingDeleteUris = emptyList()
                 fileOpMessage = "删除已完成"
                 refreshLibrary()
             }
         } else {
             fileOpMessage = "系统未授权删除" + if (pendingAuthDeletes.isNotEmpty()) "，还有 ${pendingAuthDeletes.size} 个文件未处理" else ""
             pendingAuthDeletes = emptyList()
+            pendingDeleteUris = emptyList()
             refreshLibrary()
         }
     }
@@ -419,31 +444,37 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         }
         try {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
+                pendingDeleteUris = parsed.map { it.toString() }
                 val request = MediaStore.createDeleteRequest(context.contentResolver, parsed)
                 deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
             } else if (android.os.Build.VERSION.SDK_INT == 29) {
-                var deleted = 0
+                val deletedUris = mutableListOf<String>()
                 val needsAuth = mutableListOf<android.net.Uri>()
                 var firstBlockedSender: android.content.IntentSender? = null
                 for (uri in parsed) {
                     try {
-                        deleted += context.contentResolver.delete(uri, null, null)
+                        if (context.contentResolver.delete(uri, null, null) > 0) deletedUris += uri.toString()
                     } catch (security: android.app.RecoverableSecurityException) {
                         if (firstBlockedSender == null) firstBlockedSender = security.userAction.actionIntent.intentSender
                         needsAuth += uri
                     }
                 }
+                cleanupDeletedPlaybackHistory(deletedUris)
                 if (needsAuth.isEmpty()) {
-                    fileOpMessage = if (deleted > 0) "删除已完成" else "没有删除任何文件"
+                    fileOpMessage = if (deletedUris.isNotEmpty()) "删除已完成" else "没有删除任何文件"
                     refreshLibrary()
                 } else {
-                    pendingAuthDeletes = needsAuth.drop(1)
+                    pendingAuthDeletes = needsAuth
+                    pendingDeleteUris = emptyList()
                     deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(firstBlockedSender!!).build())
                 }
             } else {
-                var deleted = 0
-                parsed.forEach { deleted += context.contentResolver.delete(it, null, null) }
-                fileOpMessage = if (deleted > 0) "删除已完成" else "没有删除任何文件"
+                val deletedUris = mutableListOf<String>()
+                parsed.forEach { uri ->
+                    if (context.contentResolver.delete(uri, null, null) > 0) deletedUris += uri.toString()
+                }
+                cleanupDeletedPlaybackHistory(deletedUris)
+                fileOpMessage = if (deletedUris.isNotEmpty()) "删除已完成" else "没有删除任何文件"
                 refreshLibrary()
             }
         } catch (e: Exception) {
