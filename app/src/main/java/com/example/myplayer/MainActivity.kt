@@ -1368,29 +1368,38 @@ private fun HomeScreen(
             containerColor = Panel
         )
     }
-    // Round-2：分类长按菜单（重命名 / 删除）
-    // 自定义分类长按操作面板固定在屏幕底部。
+    // 自定义分类长按操作：使用 Material 3 原生底部弹出面板。
     spaceAction?.let { name ->
-        androidx.compose.ui.window.Dialog(
+        ModalBottomSheet(
             onDismissRequest = { spaceAction = null },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+            containerColor = Panel,
+            contentColor = AppTheme.colors.text,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
         ) {
-            Box(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.BottomCenter) {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                        .background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(18.dp))
-                        .padding(16.dp)
-                ) {
-                    Text("分类操作", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text("「${name}」", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
-                    Row(Modifier.fillMaxWidth().clickable { renameSpace = name; renameSpaceName = name; spaceAction = null }.padding(vertical = 13.dp)) {
-                        Text("重命名", color = AppTheme.colors.text)
-                    }
-                    Row(Modifier.fillMaxWidth().clickable { deleteSpace = name; spaceAction = null }.padding(vertical = 13.dp)) {
-                        Text("删除分类", color = Color(0xFFFF7777))
-                    }
-                    Text("取消", color = Accent, modifier = Modifier.align(Alignment.End).clickable { spaceAction = null }.padding(10.dp))
-                }
+            Column(
+                Modifier.fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp)
+            ) {
+                Text("分类操作", color = AppTheme.colors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("「${name}」", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp, bottom = 10.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { renameSpace = name; renameSpaceName = name; spaceAction = null }
+                        .padding(vertical = 16.dp, horizontal = 4.dp)
+                ) { Text("重命名", color = AppTheme.colors.text, fontSize = 15.sp) }
+                HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .07f))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { deleteSpace = name; spaceAction = null }
+                        .padding(vertical = 16.dp, horizontal = 4.dp)
+                ) { Text("删除分类", color = Color(0xFFFF7777), fontSize = 15.sp) }
+                Text(
+                    "取消",
+                    color = Accent,
+                    modifier = Modifier.align(Alignment.End).clickable { spaceAction = null }.padding(12.dp)
+                )
             }
         }
     }
@@ -2292,25 +2301,51 @@ private fun MediaItemActionsDialog(
     } else if (showMove) {
         MoveToCategoryDialog(categories = categories, onPick = { onMoveToCategory(it); showMove = false; onDismiss() }, onDismiss = { showMove = false })
     } else {
-        // 首页媒体空间等页面的媒体长按操作统一固定在屏幕底部。
-        androidx.compose.ui.window.Dialog(
+        // 媒体长按操作使用真正的 Material 3 ModalBottomSheet，从屏幕底部弹出。
+        ModalBottomSheet(
             onDismissRequest = onDismiss,
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+            containerColor = Panel,
+            contentColor = AppTheme.colors.text,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
         ) {
-            Box(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.BottomCenter) {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                        .background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(18.dp))
-                        .padding(16.dp)
-                ) {
-                    Text("媒体操作", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(item.name, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.fillMaxWidth().clickable { showRename = true }.padding(vertical = 13.dp)) { Text("改名", color = AppTheme.colors.text) }
-                    Row(Modifier.fillMaxWidth().clickable { onDelete(); onDismiss() }.padding(vertical = 13.dp)) { Text("删除文件", color = Color(0xFFFF7777)) }
-                    Row(Modifier.fillMaxWidth().clickable { showMove = true }.padding(vertical = 13.dp)) { Text("移入分类", color = AppTheme.colors.text) }
-                    if (onHide != null) Row(Modifier.fillMaxWidth().clickable { onHide(); onDismiss() }.padding(vertical = 13.dp)) { Text("移入隐藏空间", color = AppTheme.colors.text) }
-                    Text("取消", color = Accent, modifier = Modifier.align(Alignment.End).clickable { onDismiss() }.padding(10.dp))
+            Column(
+                Modifier.fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp)
+            ) {
+                Text("媒体操作", color = AppTheme.colors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(item.name, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp, bottom = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { showRename = true }
+                        .padding(vertical = 16.dp, horizontal = 4.dp)
+                ) { Text("改名", color = AppTheme.colors.text, fontSize = 15.sp) }
+                HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .07f))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { onDelete(); onDismiss() }
+                        .padding(vertical = 16.dp, horizontal = 4.dp)
+                ) { Text("删除文件", color = Color(0xFFFF7777), fontSize = 15.sp) }
+                HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .07f))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { showMove = true }
+                        .padding(vertical = 16.dp, horizontal = 4.dp)
+                ) { Text("移入分类", color = AppTheme.colors.text, fontSize = 15.sp) }
+                if (onHide != null) {
+                    HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .07f))
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .clickable { onHide(); onDismiss() }
+                            .padding(vertical = 16.dp, horizontal = 4.dp)
+                    ) { Text("移入隐藏空间", color = AppTheme.colors.text, fontSize = 15.sp) }
                 }
+                Text(
+                    "取消",
+                    color = Accent,
+                    modifier = Modifier.align(Alignment.End).clickable { onDismiss() }.padding(12.dp)
+                )
             }
         }
     }
