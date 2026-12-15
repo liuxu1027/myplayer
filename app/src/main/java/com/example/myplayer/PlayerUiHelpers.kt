@@ -122,8 +122,8 @@ fun formatTime(seconds: Float): String {
     val hours = total / 3600
     val minutes = (total % 3600) / 60
     val secs = total % 60
-    return if (hours > 0) "%02d:%02d:%02d".format(hours, minutes, secs)
-    else "%02d:%02d".format(minutes, secs)
+    return if (hours > 0) "%02d:%02d:%02d".format(java.util.Locale.US, hours, minutes, secs)
+    else "%02d:%02d".format(java.util.Locale.US, minutes, secs)
 }
 
 // 高级画面用的选项 chips：一行放不下自动换行，当前选中的用主题色
