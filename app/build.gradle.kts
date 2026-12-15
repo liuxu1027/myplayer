@@ -4,25 +4,18 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Release signing: CI decodes the RELEASE_KEYSTORE_BASE64 secret into
-// app/release.keystore (or the path in RELEASE_KEYSTORE_FILE) and passes
-// RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
-// to Gradle. Local builds without those env vars fall back to debug
-// signing instead of failing.
+// Release APKs must use the project's dedicated release key. Debug signing is
+// intentionally never used as a silent fallback for a release artifact.
 val releaseKeystoreFile: java.io.File =
     System.getenv("RELEASE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { file(it) }
         ?: file("release.keystore")
 val releaseStorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
 val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
-val hasReleaseSigning = releaseKeystoreFile.exists()
+val hasReleaseSigning = releaseKeystoreFile.isFile
     && !releaseStorePassword.isNullOrBlank()
     && !releaseKeyAlias.isNullOrBlank()
     && !releaseKeyPassword.isNullOrBlank()
-
-if (!hasReleaseSigning) {
-    logger.lifecycle("No release signing key configured; release builds will fall back to debug signing.")
-}
 
 android {
     namespace = "com.example.myplayer"
@@ -63,13 +56,7 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the release key when configured, otherwise with
-            // the debug key so local/secret-less builds still succeed.
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -84,6 +71,19 @@ android {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
+        }
+    }
+}
+
+// Fail the release task itself when signing credentials are absent or invalid.
+// Debug builds and unit tests remain available on machines without the key.
+tasks.configureEach {
+    if (name == "assembleRelease" || name == "bundleRelease") {
+        doFirst {
+            check(hasReleaseSigning) {
+                "Release signing is not configured. Provide RELEASE_KEYSTORE_FILE, " +
+                    "RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD."
+            }
         }
     }
 }
