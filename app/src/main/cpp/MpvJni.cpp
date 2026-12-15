@@ -11,6 +11,7 @@ extern "C" {
 #include <clocale>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -66,10 +67,29 @@ static void mkdirs(const char *path) {
 
 // 这版 libmpv 自带 CA 包已过期，https 全部 TLS 验证失败（2026-12-12 调试日志实测）。
 // 把安卓系统 CA 证书拼成一个 PEM 包喂给 tls-ca-file，验证照常做，不关 tls-verify。
+// Reuse a valid bundle for 24 hours. Android updates system trust stores independently;
+// a short TTL avoids rebuilding hundreds of PEM files on every player session while
+// still picking up certificate-store changes promptly.
+static bool isFreshCaBundle(const std::string &path) {
+    struct stat info{};
+    if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 128) return false;
+    const std::time_t now = std::time(nullptr);
+    if (info.st_mtime > now || now - info.st_mtime > 24 * 60 * 60) return false;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::string prefix(4096, '\\0');
+    in.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
+    prefix.resize(static_cast<size_t>(in.gcount()));
+    return prefix.find("BEGIN CERTIFICATE") != std::string::npos;
+}
+
 static std::string buildSystemCaBundle(const std::string &outPath) {
+    if (isFreshCaBundle(outPath)) return outPath;
+
     const char *dirs[] = {"/system/etc/security/cacerts",
                           "/apex/com.android.conscrypt/cacerts"};
-    std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+    const std::string tempPath = outPath + ".tmp";
+    std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
     if (!out) return "";
     int count = 0;
     for (const char *dirPath : dirs) {
@@ -84,14 +104,23 @@ static std::string buildSystemCaBundle(const std::string &outPath) {
             std::string content = buffer.str();
             if (content.find("BEGIN CERTIFICATE") == std::string::npos) continue;
             out << content;
-            if (content.empty() || content.back() != '\n') out << '\n';
+            if (content.empty() || content.back() != '\\n') out << '\\n';
             count++;
         }
         closedir(dir);
         if (count > 0) break;
     }
     out.close();
-    return count > 0 ? outPath : "";
+    if (count == 0 || !out) {
+        std::remove(tempPath.c_str());
+        return "";
+    }
+    // Publish atomically so a process interruption cannot leave a partial PEM bundle.
+    if (std::rename(tempPath.c_str(), outPath.c_str()) != 0) {
+        std::remove(tempPath.c_str());
+        return isFreshCaBundle(outPath) ? outPath : "";
+    }
+    return outPath;
 }
 
 static std::string filesDirPath(JNIEnv *env, jobject context) {
