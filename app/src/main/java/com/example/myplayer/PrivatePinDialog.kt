@@ -52,7 +52,7 @@ fun hashPin(pin: String): String {
     require(pin.length in 4..8 && pin.all { it in '0'..'9' }) { "PIN must contain 4 to 8 ASCII digits" }
     val salt = ByteArray(PIN_SALT_BYTES).also { SecureRandom().nextBytes(it) }
     val (label, algorithm) = try {
-        derivePinKey(pin, salt, PIN_ITERATIONS, "PBKDF2WithHmacSHA256")
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         "pbkdf2_sha256" to "PBKDF2WithHmacSHA256"
     } catch (_: Exception) {
         "pbkdf2_sha1" to "PBKDF2WithHmacSHA1"
