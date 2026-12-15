@@ -77,7 +77,7 @@ static bool isFreshCaBundle(const std::string &path) {
     if (info.st_mtime > now || now - info.st_mtime > 24 * 60 * 60) return false;
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
-    std::string prefix(4096, '\\0');
+    std::string prefix(4096, '\0');
     in.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
     prefix.resize(static_cast<size_t>(in.gcount()));
     return prefix.find("BEGIN CERTIFICATE") != std::string::npos;
@@ -104,7 +104,7 @@ static std::string buildSystemCaBundle(const std::string &outPath) {
             std::string content = buffer.str();
             if (content.find("BEGIN CERTIFICATE") == std::string::npos) continue;
             out << content;
-            if (content.empty() || content.back() != '\\n') out << '\\n';
+            if (content.empty() || content.back() != '\n') out << '\n';
             count++;
         }
         closedir(dir);
@@ -518,7 +518,7 @@ static std::string jsonEscape(const std::string &value) {
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
+            case '\n': out += "\n"; break;
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
             case '\b': out += "\\b"; break;
