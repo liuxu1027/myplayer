@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.Settings
 import android.media.MediaScannerConnection
 import androidx.core.content.ContextCompat
+import androidx.annotation.RequiresApi
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -133,6 +134,12 @@ private fun classifyMedia(item: LibraryMedia): String {
     if (!item.mime.startsWith("video/")) return "其他"
     if (EPISODE_PATTERN.containsMatchIn(item.name)) return "电视剧"
     return if (item.duration >= MOVIE_MIN_DURATION_MS) "电影" else "电视剧"
+}
+
+@RequiresApi(29)
+private fun recoverableSecurityIntentSender(error: Exception): android.content.IntentSender? {
+    val recoverable = error as? android.app.RecoverableSecurityException ?: return null
+    return recoverable.userAction.actionIntent.intentSender
 }
 
 class MainActivity : ComponentActivity() {
@@ -423,10 +430,12 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 try {
                     if (context.contentResolver.delete(next, null, null) > 0) deletedNow += next.toString()
                     queue = queue.drop(1)
-                } catch (security: android.app.RecoverableSecurityException) {
-                    blockedSender = security.userAction.actionIntent.intentSender
-                    break
                 } catch (e: Exception) {
+                    val sender = if (Build.VERSION.SDK_INT >= 29) recoverableSecurityIntentSender(e) else null
+                    if (sender != null) {
+                        blockedSender = sender
+                        break
+                    }
                     queue = queue.drop(1)
                 }
             }
@@ -472,8 +481,9 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 for (uri in parsed) {
                     try {
                         if (context.contentResolver.delete(uri, null, null) > 0) deletedUris += uri.toString()
-                    } catch (security: android.app.RecoverableSecurityException) {
-                        if (firstBlockedSender == null) firstBlockedSender = security.userAction.actionIntent.intentSender
+                    } catch (e: Exception) {
+                        val sender = recoverableSecurityIntentSender(e) ?: throw e
+                        if (firstBlockedSender == null) firstBlockedSender = sender
                         needsAuth += uri
                     }
                 }
@@ -505,13 +515,16 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val values = android.content.ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
         return try {
             context.contentResolver.update(android.net.Uri.parse(item.uri), values, null, null) > 0
-        } catch (security: android.app.RecoverableSecurityException) {
-            pendingRename = item to newName
-            pendingRenameSender = security.userAction.actionIntent.intentSender
-            false
         } catch (e: Exception) {
-            fileOpMessage = "改名失败：${e.localizedMessage ?: e.javaClass.simpleName}"
-            false
+            val sender = if (Build.VERSION.SDK_INT >= 29) recoverableSecurityIntentSender(e) else null
+            if (sender != null) {
+                pendingRename = item to newName
+                pendingRenameSender = sender
+                false
+            } else {
+                fileOpMessage = "改名失败：${e.localizedMessage ?: e.javaClass.simpleName}"
+                false
+            }
         }
     }
     fun requestRename(item: LibraryMedia, rawName: String) {
