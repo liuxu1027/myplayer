@@ -191,8 +191,11 @@ fun PrivatePinDialog(
                     when (step) {
                         "verify", "verify_old" -> {
                             if (isPinCorrect(context, input)) {
-                                if (step == "verify_old") {
-                                    step = "setup_first"; input = ""; error = null
+                                if (step == "verify_old" || input.length < 6) {
+                                    step = "setup_first"
+                                    firstPin = ""
+                                    input = ""
+                                    error = if (mode == "verify") "旧 PIN 已验证，请设置新的 6–8 位 PIN" else null
                                 } else onSuccess()
                             } else {
                                 val remaining = pinLockoutRemainingMs(context)
