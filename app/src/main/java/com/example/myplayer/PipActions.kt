@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
+import androidx.annotation.RequiresApi
 import android.util.Rational
 
 // PiP 小窗按钮：安卓只支持最多 3 个自定义按钮（全屏/关闭是系统自带的，不占名额）。
@@ -17,6 +18,7 @@ fun pipActionIntent(context: Context, action: String): PendingIntent {
     return PendingIntent.getService(context, action.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 
+@RequiresApi(26)
 fun buildPipParams(context: Context, aspectRatio: Rational, playing: Boolean): PictureInPictureParams {
     val builder = PictureInPictureParams.Builder().setAspectRatio(aspectRatio)
     if (Build.VERSION.SDK_INT >= 26) {
