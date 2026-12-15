@@ -39,14 +39,23 @@ gradle :app:assembleDebug
 gradle :app:assembleRelease
 ```
 
+Release 构建必须提供专用签名密钥，缺少密钥或签名参数时会失败，不再使用 Debug 密钥冒充 Release 签名。需要设置环境变量 `RELEASE_KEYSTORE_FILE`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS` 和 `RELEASE_KEY_PASSWORD`。
+
 ## GitHub Actions
 
 仓库包含两条独立构建链：
 
 1. **Build libmpv native libraries**：使用固定的 mpv-android 上游版本构建 arm64 原生依赖，产出供 APK 工作流使用的 artifact。
-2. **Android APK build**：获取原生 artifact，构建 Debug 和 Release APK，并上传构建产物。
+2. **Android APK build**：获取原生 artifact，执行 Android lint 和 JVM 单元测试，构建 Debug APK；只有专用 Release 签名密钥及参数可用时才构建并上传 Release APK，并验证 APK 签名。
 
-Release 签名通过仓库 Actions secrets 提供。未配置 Release 签名环境时，Gradle 会回退到 debug 签名；这种 APK 仅适合测试，不应作为正式发布包。
+GitHub Actions Release 签名需要配置以下仓库 Secrets：
+
+- `RELEASE_KEYSTORE_BASE64`
+- `RELEASE_KEYSTORE_PASSWORD`
+- `RELEASE_KEY_ALIAS`
+- `RELEASE_KEY_PASSWORD`
+
+未配置签名 Secrets 时，CI 仍会运行 lint、单元测试并构建 Debug APK，但会跳过 Release APK，不会生成 Debug 签名的伪 Release 包。
 
 ## 网络播放验证状态
 
