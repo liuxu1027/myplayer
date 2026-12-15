@@ -404,7 +404,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         if (removed.isEmpty()) return
         val prefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
         val stored = readPlaybackHistory(prefs.getString("items", "[]"))
-        val valid = stored.filterNot { it.first in removed }
+        val valid = stored.filterNot { it.uri in removed }
         val editor = prefs.edit()
         if (valid.size != stored.size) editor.putString("items", writePlaybackHistory(valid))
         if (prefs.getString("uri", null)?.let { it in removed } == true) {
