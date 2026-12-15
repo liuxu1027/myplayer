@@ -470,6 +470,21 @@ fun PlayerScreen(
     val latestQueue by rememberUpdatedState(queue)
     val latestOnSelectMedia by rememberUpdatedState(onSelectMedia)
     var eofNotice by remember(uri) { mutableStateOf(false) }
+    var eofHandledForUri by remember(uri) { mutableStateOf(false) }
+    // END_FILE and eof-reached can report the same ending through separate paths.
+    // Share one guard so queue advancement and the end notice happen only once.
+    fun handleEofOnce() {
+        if (eofHandledForUri) return
+        eofHandledForUri = true
+        playing = false
+        eofNotice = true
+        val idx = latestQueue.indexOf(uri)
+        if (idx >= 0 && idx < latestQueue.lastIndex) {
+            latestOnSelectMedia(latestQueue[idx + 1])
+        } else {
+            gestureHint = "播放已结束"
+        }
+    }
     // 播放历史只在暂停/切歌/退出时写一次，不再每秒重建 JSON 写盘；
     // updated 字段用于按更新时间排序（最新在前），不再是摆设
     val saveHistory = {
@@ -572,18 +587,7 @@ fun PlayerScreen(
         initState = if (player.initialize(context)) 1 else 2
         if (initState == 1) {
             // 播到结尾：JNI 事件循环回调（MpvPlayer.onEofReached，另一侧改造中）
-            player.onEofReached = {
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    playing = false
-                    eofNotice = true
-                    val idx = latestQueue.indexOf(uri)
-                    if (idx >= 0 && idx < latestQueue.lastIndex) {
-                        latestOnSelectMedia(latestQueue[idx + 1])
-                    } else {
-                        gestureHint = "播放已结束"
-                    }
-                }
-            }
+            player.onEofReached = { handleEofOnce() }
             // 通知栏控制回调（前台服务调回这里；退出播放器时在 onDispose 里清掉）
             PlaybackControl.title = displayName
             PlaybackControl.onTogglePause = {
@@ -687,7 +691,7 @@ fun PlayerScreen(
             applyVideoFilters()
             applyAudioFilters()
         }
-        onDispose { onBackgroundAudioChanged(false); saveHistory(); player.release(); PlaybackControl.clear(); stopPlaybackService(context) }
+        onDispose { player.onEofReached = null; player.onFileLoaded = null; onBackgroundAudioChanged(false); saveHistory(); player.release(); PlaybackControl.clear(); stopPlaybackService(context) }
     }
 
     // 同名字幕自动加载：切到新视频后，在后台扫已设的字幕文件夹，找到同名的就自动加载（只加载一个；中途手动关掉不会再加回来）
@@ -759,16 +763,7 @@ fun PlayerScreen(
             // keep-open=yes 时播到结尾不发 END_FILE 事件，改看 eof-reached 属性翻边（和 onEofReached 里的切歌逻辑一样）；
             // eof-reached 是开关型属性，按字符串读 yes/no，按数字读 mpv 返回错误，翻边永远触发不了
             val eof = player.stringProperty("eof-reached") == "yes"
-            if (eof && !wasEof) {
-                playing = false
-                eofNotice = true
-                val idx = latestQueue.indexOf(uri)
-                if (idx >= 0 && idx < latestQueue.lastIndex) {
-                    latestOnSelectMedia(latestQueue[idx + 1])
-                } else {
-                    gestureHint = "播放已结束"
-                }
-            }
+            if (eof && !wasEof) handleEofOnce()
             wasEof = eof
             // aspect 决定画面尺寸与 PiP 比例，必须每轮读（变化时才回调出去）；
             // 其余数值属性只在信息面板打开时读

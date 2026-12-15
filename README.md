@@ -1,75 +1,60 @@
 # MyPlayer
 
-A clean Android player application shell using Kotlin + Jetpack Compose, targeting **minSdk 23** and **arm64-v8a** as the intended native ABI.
+MyPlayer 是一款基于 Kotlin、Jetpack Compose 和 libmpv 的 Android 音视频播放器。当前工程已经从早期脚手架阶段进入可安装、可在设备上验证的播放器阶段。
 
-## Current state: Stage 0 scaffold
+## 当前状态
 
-The repository now contains an initial arm64-v8a libmpv/JNI integration. The Android workflow downloads the native artifact, builds the JNI bridge with CMake, and packages a debug APK. Playback still requires device testing; a successful APK build alone does not prove runtime video output works.
+- Android 应用使用 Kotlin + Jetpack Compose。
+- 通过 JNI/C++ 调用 libmpv，原生 ABI 当前为 `arm64-v8a`。
+- GitHub Actions 分别构建 libmpv 原生依赖和 Android APK。
+- 已在实体设备上验证本地播放及主要播放器交互；**HTTP/HTTPS 等网络播放仍待专项验证**，不能仅凭 APK 构建成功认定网络协议、TLS 和站点兼容性全部正常。
+- 当前 applicationId 为 `com.example.myplayer`，正式发布前应确定最终包名。
 
-## Upstream findings
+## 已实现的主要功能
 
-The upstream `mpv-android` project states that it is not an importable AAR/library. Its README identifies `MPVLib`, `BaseMPVView`, and native code as the pieces an independent app must adapt. Its native dependencies must be built separately from Gradle using `buildscripts/download.sh` and `buildscripts/buildall.sh`. The upstream build documentation supports Linux/macOS and documents AArch64 with:
+- 本地音视频媒体库、文件浏览和分类入口。
+- 播放历史、进度保存与断点续播。
+- 字幕轨道选择、外置字幕及字幕样式调整。
+- 播放速度、长按临时倍速、画面和音频参数调整。
+- 画中画、后台音频播放和播放通知控制。
+- 隐藏空间：通过改名隐藏文件并由应用内 PIN 控制入口。
 
-```bash
-cd buildscripts
-./download.sh
-./buildall.sh --arch arm64 mpv
-```
+### 隐藏空间的安全边界
 
-Sources:
-- https://github.com/mpv-android/mpv-android
-- https://github.com/mpv-android/mpv-android/blob/master/buildscripts/README.md
+隐藏空间目前不是加密保险箱：文件通过改名方式隐藏，并没有对文件内容进行加密。具备设备存储访问权限、root 权限或其他文件管理能力的人仍可能访问文件。应用备份已关闭，以避免应用私有目录中的隐藏记录和设置随 Android 备份迁移；这也意味着应用设置不会通过系统备份自动恢复。
 
-## Build this scaffold
+## 构建环境
+
+- Android Gradle Plugin 工程，JDK 17。
+- compileSdk / targetSdk：35。
+- minSdk：23。
+- NDK：`30.0.16248370`。
+- CMake：`3.22.1`。
+- 原生 ABI：`arm64-v8a`。
+
+本地构建（需要先准备工程要求的原生依赖）：
 
 ```bash
 gradle :app:assembleDebug
+gradle :app:assembleRelease
 ```
 
-The GitHub Actions workflow builds and uploads a debug APK artifact.
+## GitHub Actions
 
-## Project decisions
+仓库包含两条独立构建链：
 
-- App label: MyPlayer
-- Application ID placeholder: `com.example.myplayer` (change before publishing)
-- minSdk: 23 (Android 6.0)
-- ABI target: arm64-v8a only when native libraries are added
-- UI: Kotlin + Jetpack Compose
-- Home: media-library-first layout with professional playback/settings entry points
+1. **Build libmpv native libraries**：使用固定的 mpv-android 上游版本构建 arm64 原生依赖，产出供 APK 工作流使用的 artifact。
+2. **Android APK build**：获取原生 artifact，构建 Debug 和 Release APK，并上传构建产物。
 
-## Network protocol plan
+Release 签名通过仓库 Actions secrets 提供。未配置 Release 签名环境时，Gradle 会回退到 debug 签名；这种 APK 仅适合测试，不应作为正式发布包。
 
-- HTTP / HTTPS / FTP: expected to be handled by libavformat/libmpv when built with the relevant protocols enabled; verify protocol configuration in the native build.
-- SMB: implement a browser/provider layer (for example, an SMB client) and pass an opened stream/file descriptor or supported URL to the player. Do not assume libmpv has SMB enabled by default.
-- WebDAV: implement a WebDAV browser/provider or use a compatible HTTP URL with authentication handling. Directory listing/authentication are app responsibilities.
-- Android document picker (SAF) should be used for local files; broad storage permissions are intentionally not requested.
+## 网络播放验证状态
 
-## Stage 1: native libmpv integration
+网络播放依赖 libmpv/FFmpeg 实际编译启用的协议、TLS 证书链、服务器行为、重定向、鉴权和站点限制。项目会使用 Android 系统 CA 证书为 libmpv 提供 TLS 信任包，但这不代表所有网络地址或流媒体站点都必然兼容。后续需要分别验证普通 HTTP、HTTPS、重定向、需要请求头/鉴权的直链以及常见容器/流媒体格式。
 
-1. Pin an upstream `mpv-android` commit and its dependency revisions rather than tracking a moving `master` in release builds.
-2. Port/adapt upstream `MPVLib`, `BaseMPVView`, and the required JNI/native bridge under their applicable licenses.
-3. Build/copy `libmpv.so` and all required shared libraries for `arm64-v8a` into `app/src/main/jniLibs/arm64-v8a/`.
-4. Add the JNI wrapper and Surface/ANativeWindow lifecycle integration.
-5. Replace `PlayerPlaceholder` with a real MPV-backed Android view.
-6. Test on physical Android 6+ devices, especially seek, audio focus, rotation, subtitle rendering, and hardware decoding.
+## 上游与许可
 
-The upstream README explicitly warns that merely importing Gradle code is insufficient: native components must be built separately.
+原生依赖基于固定版本的 `mpv-android/mpv-android` 构建。mpv、FFmpeg 及其依赖各自具有许可和配置要求；发布时应随包提供实际依赖及许可清单，并保留上游版权声明。
 
-## Licensing
-
-mpv-android is MIT-licensed, while mpv and its dependencies have their own licenses and build options. Preserve upstream notices and publish the exact dependency/license inventory with releases. FFmpeg configuration can affect licensing obligations.
-
-
-## Stage 1: native core build workflow
-
-A separate GitHub Actions workflow now builds the pinned upstream native dependency stack and mpv target for **arm64-v8a**:
-
-- Upstream source: `mpv-android/mpv-android`
-- Pinned upstream commit: `fdf74f6830c47dbaa8a22ac79726e8303f1db5af` (2026-09-17 build)
-- Android NDK and dependency revisions are taken from that pinned upstream commit.
-- Build command: `./buildall.sh --arch arm64 mpv`
-- Output artifact: `libmpv-arm64-v8a` containing the native library and header archive.
-
-Run it from **Actions → Build libmpv native libraries → Run workflow**. This workflow is intentionally separate from the MyPlayer APK workflow. The first successful run must be inspected to confirm the upstream build produces `prefix/arm64/lib/libmpv.so` and all required shared libraries before wiring them into `app/src/main/jniLibs/arm64-v8a/`.
-
-The native artifact is a build output only; the current MyPlayer APK still does not load or play through libmpv. JNI/MPVLib adaptation and runtime integration are the next steps after the native build is verified.
+- 上游项目：https://github.com/mpv-android/mpv-android
+- 上游构建说明：https://github.com/mpv-android/mpv-android/blob/master/buildscripts/README.md
