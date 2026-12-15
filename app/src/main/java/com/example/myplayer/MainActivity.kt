@@ -353,7 +353,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     }
                 }
                 val stored = readPlaybackHistory(prefs.getString("items", "[]"))
-                val validHistory = stored.filter { entry -> localUriStillExists(entry.first) != false }
+                val validHistory = stored.filter { entry -> localUriStillExists(entry.uri) != false }
                 if (validHistory.size != stored.size) {
                     prefs.edit().putString("items", writePlaybackHistory(validHistory)).apply()
                 }
@@ -546,7 +546,6 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     }
     // 改名隐藏：隐藏时把扩展名改成 .myhide，媒体库/相册/其他播放器不再收录；
     // 移出时改回原名。改名需要系统授权（createWriteRequest 批量弹一次）。
-    var pendingHide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var pendingUnhide by remember { mutableStateOf<List<LibraryMedia>>(emptyList()) }
     var lastRenameError by remember { mutableStateOf("") }
     fun renameDisplayName(uri: String, newName: String, newMime: String, newRelativePath: String): Boolean {
@@ -679,12 +678,6 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         }
         refreshLibrary()
     }
-    val hideLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        val pending = pendingHide
-        pendingHide = emptyList()
-        if (result.resultCode == android.app.Activity.RESULT_OK && pending.isNotEmpty()) applyHide(pending)
-        else if (pending.isNotEmpty()) fileOpMessage = "未授权改名，文件没有隐藏"
-    }
     val unhideLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val pending = pendingUnhide
         pendingUnhide = emptyList()
@@ -712,26 +705,6 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             else -> "已隐藏 ${records.size} 个，$failedCount 个失败：$lastRenameError"
         }
         refreshLibrary()
-        return
-        // 自己创建的文件可直接改名；其余的收集起来批量申请授权
-        val direct = items.filter { renameDisplayName(it.uri, it.name + HIDE_SUFFIX, "application/octet-stream", "Download/.myhide") }
-        val needAuth = items - direct.toSet()
-        if (direct.isNotEmpty()) {
-            privateRecords = (privateRecords + direct).distinctBy { it.uri }
-            writePrivateRecords(privatePrefs, privateRecords)
-            setPrivate(direct.map { it.uri }, true)
-        }
-        if (needAuth.isEmpty()) {
-            fileOpMessage = "已隐藏 ${direct.size} 个文件，媒体库和相册里也看不到了"
-            refreshLibrary()
-        } else if (android.os.Build.VERSION.SDK_INT >= 30) {
-            pendingHide = needAuth
-            val request = MediaStore.createWriteRequest(context.contentResolver, needAuth.map { android.net.Uri.parse(it.uri) })
-            hideLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
-        } else {
-            fileOpMessage = "隐藏失败：系统未授权改名"
-            refreshLibrary()
-        }
     }
     fun requestUnhide(uris: List<String>) {
         val allRecords = privateRecords.filter { it.uri in uris }
@@ -979,12 +952,14 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val choices = when (setting) {
             "解码方式" -> listOf("自动" to "auto-safe", "硬件解码" to "mediacodec-copy", "软件解码" to "no")
             "字幕设置" -> listOf("较小" to "0.8", "标准" to "1.0", "较大" to "1.3", "特大" to "1.6")
+            "播放速度" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
             "主题" -> listOf("深色" to THEME_DARK, "浅色线条" to THEME_LIGHT)
             else -> listOf("自动画面比例" to "no", "强制 16:9" to "16:9", "强制 4:3" to "4:3")
         }
         val prefKey = when (setting) {
             "解码方式" -> "hwdec"
             "字幕设置" -> "sub-scale"
+            "播放速度" -> "speed"
             "主题" -> THEME_PREF_KEY
             else -> "video-aspect-override"
         }
@@ -1200,7 +1175,11 @@ private fun HomeScreen(
     var spaceName by remember { mutableStateOf("") }
     // 继续播放：优先用单条最近记录（每 5 秒更新）；没有时用记录里的最新一条
     // 隐藏空间的影片不出现在首页：最近播放是私密影片时，顺延到最新一条非私密记录
-    val lastPlayed: Triple<String, String, Float>? = if (recentUri != null && recentUri !in privateUris && (recentName ?: "") !in privateNames) Triple(recentUri!!, recentName ?: "最近播放", recentPosition) else history.filter { it.first !in privateUris && it.second !in privateNames }.firstOrNull()
+    val lastPlayed: PlaybackHistoryItem? = if (recentUri != null && recentUri !in privateUris && (recentName ?: "") !in privateNames) {
+        val previous = history.firstOrNull { it.uri == recentUri }
+        PlaybackHistoryItem(recentUri!!, recentName ?: "最近播放", recentPosition,
+            recentPrefs.getFloat("duration", previous?.duration ?: 0f), previous?.updated ?: 0L)
+    } else history.firstOrNull { it.uri !in privateUris && it.name !in privateNames }
     var showHistory by remember { mutableStateOf(false) }
     var showHiddenMenu by remember { mutableStateOf(false) }
     var pinMode by remember { mutableStateOf<String?>(null) }
@@ -1254,7 +1233,7 @@ private fun HomeScreen(
                 .border(1.dp, AppTheme.colors.border, RoundedCornerShape(22.dp))
                 .combinedClickable(
                     onClick = {
-                        if (lastPlayed != null) onPlayHistory(lastPlayed.first, (lastPlayed.third * 1000).toLong())
+                        if (lastPlayed != null) onPlayHistory(lastPlayed.uri, (lastPlayed.position * 1000).toLong())
                         else {
                             // 没有播放记录也不跳文件管理器：随机播一部（优先视频）
                             val pool = library.filter { it.mime.startsWith("video/") }.ifEmpty { library }
@@ -1266,15 +1245,17 @@ private fun HomeScreen(
                 ).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (lastPlayed != null) VideoThumbnail(lastPlayed.first, true, Modifier.width(104.dp).height(126.dp).clip(RoundedCornerShape(14.dp))) else PosterArt("RECENT", Modifier.width(104.dp).height(126.dp), 0)
+            if (lastPlayed != null) VideoThumbnail(lastPlayed.uri, true, Modifier.width(104.dp).height(126.dp).clip(RoundedCornerShape(14.dp))) else PosterArt("RECENT", Modifier.width(104.dp).height(126.dp), 0)
             Spacer(Modifier.width(15.dp))
             Column(Modifier.weight(1f)) {
                 Text(lastPlayed?.second ?: "媒体库尚未建立", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
-                Text(if (lastPlayed != null) "上次播放至 ${formatMediaDuration((lastPlayed.third * 1000).toLong())}，点击继续播放。" else "还没有播放记录，点击随机播放一部。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(if (lastPlayed != null) "上次播放至 ${formatMediaDuration((lastPlayed.position * 1000).toLong())}，点击继续播放。" else "还没有播放记录，点击随机播放一部。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(14.dp))
-                val lastDurationMs = library.firstOrNull { it.uri == lastPlayed?.first }?.duration ?: (recentPrefs.getFloat("duration", 0f) * 1000).toLong()
-                val progress = if (lastPlayed != null && lastDurationMs > 0L) ((lastPlayed.third * 1000).toLong() / lastDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                val lastDurationMs = ((lastPlayed?.duration ?: 0f) * 1000).toLong().takeIf { it > 0L }
+                    ?: library.firstOrNull { it.uri == lastPlayed?.uri }?.duration
+                    ?: (recentPrefs.getFloat("duration", 0f) * 1000).toLong()
+                val progress = if (lastPlayed != null && lastDurationMs > 0L) ((lastPlayed.position * 1000).toLong() / lastDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(8.dp)).background(AppTheme.colors.text.copy(alpha = .14f))) {
                     Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(Accent))
                 }
@@ -1345,12 +1326,12 @@ private fun HomeScreen(
         AlertDialog(onDismissRequest = { showHistory = false }, title = { Text("播放记录") },
             text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 if (history.isEmpty()) Text("还没有播放记录", color = Muted)
-                history.filter { it.first !in privateUris && it.second !in privateNames }.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                history.filter { it.uri !in privateUris && it.name !in privateNames }.forEach { item -> Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).combinedClickable(
-                        onClick = { showHistory = false; onPlayHistory(item.first, (item.third * 1000).toLong()) },
-                        onLongClick = { library.firstOrNull { it.uri == item.first }?.let { actionTarget = it } }
-                    )) { Text(item.second, color = AppTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.third * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
-                    Text("×", color = Color(0xFFFF8888), fontSize = 22.sp, modifier = Modifier.clickable { history = history.filterNot { it.first == item.first }; recentPrefs.edit().putString("items", writePlaybackHistory(history)).apply(); if (recentUri == item.first) { recentPrefs.edit().remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f } }.padding(10.dp))
+                        onClick = { showHistory = false; onPlayHistory(item.uri, (item.position * 1000).toLong()) },
+                        onLongClick = { library.firstOrNull { it.uri == item.uri }?.let { actionTarget = it } }
+                    )) { Text(item.name, color = AppTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.position * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
+                    Text("×", color = Color(0xFFFF8888), fontSize = 22.sp, modifier = Modifier.clickable { history = history.filterNot { it.uri == item.uri }; recentPrefs.edit().putString("items", writePlaybackHistory(history)).apply(); if (recentUri == item.uri) { recentPrefs.edit().remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f } }.padding(10.dp))
                 }; HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .07f)) }
             } }, confirmButton = { TextButton(onClick = { history = emptyList(); recentPrefs.edit().putString("items", "[]").remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f }) { Text("清空记录") } }, dismissButton = { TextButton(onClick = { showHistory = false }) { Text("关闭") } }, containerColor = Panel)
     }
@@ -2489,7 +2470,7 @@ private fun SettingsSection(modifier: Modifier = Modifier, onSelect: (String) ->
         Spacer(Modifier.height(8.dp))
         Text("播放器偏好与高级选项", color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(22.dp))
-        listOf("解码方式" to "硬件解码 / 软件解码", "字幕设置" to "字幕轨道与显示样式", "列表" to "文件列表外观与扫描", "启动器图标" to "矢量图标 / 叶子图标", "主题" to "深色 / 浅色线条", "高级设置" to "mpv.conf 参数").forEach { item ->
+        listOf("列表" to "文件列表外观与扫描", "启动器图标" to "矢量图标 / 叶子图标", "主题" to "深色 / 浅色线条").forEach { item ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(14.dp))
                     .clickable { onSelect(item.first) }.padding(17.dp),
