@@ -1966,24 +1966,14 @@ private fun CategoryScreen(
                 .apply()
         }
     }
-    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+    Box(modifier.fillMaxSize().background(Bg)) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (filter == "全部") "全部媒体" else filter, color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 Text("共 ${items.size} 个媒体", color = Muted, fontSize = 11.sp)
             }
             Text("视图", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { showViewOptions = true }.padding(10.dp))
-        }
-        if (selectedUris.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            SelectionBar(
-                count = selectedUris.size,
-                onRename = { renameTarget = items.firstOrNull { it.uri == selectedUris.first() } },
-                onMove = { showMoveDialog = true },
-                onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
-                onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
-                onClear = { selectedUris = emptySet() }
-            )
         }
         if (items.isEmpty()) {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -2003,7 +1993,7 @@ private fun CategoryScreen(
             val thumbClick = { item: LibraryMedia ->
                 if (thumbnailSelect) toggleSelect(item) else itemClick(item)
             }
-            LazyColumn(state = catListState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+            LazyColumn(state = catListState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (selectedUris.isNotEmpty()) 104.dp else 20.dp)) {
                 when (layoutMode) {
                     LAYOUT_GRID -> {
                         items(items.chunked(3), key = { row -> row.joinToString("|") { it.uri } }) { row ->
@@ -2088,6 +2078,21 @@ private fun CategoryScreen(
                     }
                 }
             }
+        }
+        }
+        if (selectedUris.isNotEmpty()) {
+            SelectionBar(
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp),
+                count = selectedUris.size,
+                onRename = { renameTarget = items.firstOrNull { it.uri == selectedUris.first() } },
+                onMove = { showMoveDialog = true },
+                onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
+                onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
+                onClear = { selectedUris = emptySet() }
+            )
         }
     }
     if (showMoveDialog) {
@@ -2203,7 +2208,7 @@ private fun PrivateSpaceScreen(
         if (selectedUris.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("已选 ${selectedUris.size} 项", color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
@@ -2355,6 +2360,7 @@ private fun MediaItemActionsDialog(
 // Round-2：多选操作栏（文件页与分类直达页共用）
 @Composable
 private fun SelectionBar(
+    modifier: Modifier = Modifier,
     count: Int,
     onRename: () -> Unit,
     onMove: () -> Unit,
