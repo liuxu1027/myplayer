@@ -739,6 +739,9 @@ fun PlayerScreen(
         var lastReportedAspect = 0f
         var tick = 0
         var wasEof = false
+        val isNetworkSource = uri.startsWith("http://", ignoreCase = true) ||
+            uri.startsWith("https://", ignoreCase = true) ||
+            uri.startsWith("ftp://", ignoreCase = true)
         while (initState == 1) {
             val d = player.duration()
             val p = player.timePosition()
@@ -746,8 +749,9 @@ fun PlayerScreen(
                 duration = d.toFloat()
                 loadFailed = false
             }
-            buffering = player.stringProperty("paused-for-cache") == "yes"
-            if (buffering) bufferingPercent = player.numericProperty("cache-buffering-state").toInt().coerceIn(0, 100)
+            // Local files cannot be waiting on a network cache; skip this JNI property read.
+            buffering = isNetworkSource && player.stringProperty("paused-for-cache") == "yes"
+            bufferingPercent = if (buffering) player.numericProperty("cache-buffering-state").toInt().coerceIn(0, 100) else 0
             if (p >= 0.0) {
                 // 拖进度条期间不覆盖滑块位置，否则每秒被轮询拽回去
                 if (!scrubbing) position = p.toFloat().coerceAtMost(duration)
