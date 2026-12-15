@@ -1241,14 +1241,14 @@ private fun HomeScreen(
                             if (pick != null) onPlayHistory(pick.uri, 0L) else onOpenLocal()
                         }
                     },
-                    onLongClick = { lastPlayed?.let { lp -> library.firstOrNull { it.uri == lp.first }?.let { actionTarget = it } } }
+                    onLongClick = { lastPlayed?.let { lp -> library.firstOrNull { it.uri == lp.uri }?.let { actionTarget = it } } }
                 ).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (lastPlayed != null) VideoThumbnail(lastPlayed.uri, true, Modifier.width(104.dp).height(126.dp).clip(RoundedCornerShape(14.dp))) else PosterArt("RECENT", Modifier.width(104.dp).height(126.dp), 0)
             Spacer(Modifier.width(15.dp))
             Column(Modifier.weight(1f)) {
-                Text(lastPlayed?.second ?: "媒体库尚未建立", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(lastPlayed?.name ?: "媒体库尚未建立", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
                 Text(if (lastPlayed != null) "上次播放至 ${formatMediaDuration((lastPlayed.position * 1000).toLong())}，点击继续播放。" else "还没有播放记录，点击随机播放一部。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(14.dp))
