@@ -90,27 +90,35 @@ jobs:
           cp -a app/src/main/native/include app/src/main/native/include-copy
           # libc++_shared.so is supplied by the Android NDK/CMake build; do not
           # bundle a second copy from the prebuilt native artifact.
-          find app/src/main/native/lib -maxdepth 1 -type f -name '*.so' ! -name 'libc++_shared.so' -exec cp {} app/src/main/jniLibs/arm64-v8a/ \;
+          find app/src/main/native/lib -maxdepth 1 -type f -name '*.so' ! -name 'libc++_shared.so' -exec cp {} app/src/main/jniLibs/arm64-v8a/ \\;
           test -f app/src/main/jniLibs/arm64-v8a/libmpv.so
           echo "Bundled native libraries:"
           ls -lh app/src/main/jniLibs/arm64-v8a
 
       - name: Restore release signing keystore
+        id: release-signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "::warning::Repository secret RELEASE_KEYSTORE_BASE64 is not set (fork PRs cannot read secrets); the release build will fall back to debug signing."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets are unavailable; only the debug APK will be built. No debug-signed release APK will be published."
             exit 0
           fi
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-          if [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ]; then
-            keytool -list -keystore app/release.keystore -storepass "$RELEASE_KEYSTORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS"
-          else
-            echo "::warning::RELEASE_KEYSTORE_PASSWORD or RELEASE_KEY_ALIAS is not set; skipping keystore verification, the release build will fall back to debug signing."
+          if [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "::error::Release keystore is present but one or more signing credentials are missing."
+            exit 1
           fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          test -s app/release.keystore
+          keytool -list -keystore app/release.keystore -storepass "$RELEASE_KEYSTORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run Android lint
+        run: gradle --no-daemon :app:lintDebug
 
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
@@ -119,12 +127,20 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Build release APK
+        if: steps.release-signing.outputs.ready == 'true'
         env:
           RELEASE_KEYSTORE_FILE: ${{ github.workspace }}/app/release.keystore
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: gradle --no-daemon :app:assembleRelease
+
+      - name: Verify release APK signature
+        if: steps.release-signing.outputs.ready == 'true'
+        run: |
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$APK"
+          apksigner verify --verbose "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -135,6 +151,7 @@ jobs:
           retention-days: 14
 
       - name: Upload release APK
+        if: steps.release-signing.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: MyPlayer-release-arm64-mpv
