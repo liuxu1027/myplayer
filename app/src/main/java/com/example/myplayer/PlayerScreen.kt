@@ -69,6 +69,8 @@ import com.example.myplayer.player.MpvPlayer
 import com.example.myplayer.player.MediaTrack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 
 @Composable
@@ -123,6 +125,8 @@ fun PlayerScreen(
     val ready = initState == 1
     var surfaceReady by remember(uri) { mutableStateOf(false) }
     var mediaLoadStarted by remember(uri) { mutableStateOf(false) }
+    var fileLoaded by remember(uri) { mutableStateOf(false) }
+    var resumeApplied by remember(uri) { mutableStateOf(false) }
     // 按 uri 记住：切集时新 mpv 实例默认自动播放，状态同步重置为播放中，
     // 否则连播切集后通知栏/播放按钮会显示已暂停（上一集播完时被设成 false）。
     var playing by remember(uri) { mutableStateOf(true) }
@@ -723,20 +727,9 @@ fun PlayerScreen(
     LaunchedEffect(ready, surfaceReady, uri) {
         if (ready && surfaceReady && !mediaLoadStarted) {
             mediaLoadStarted = true
+            // 先注册回调再发起加载，避免较快加载的本地文件错过 FILE_LOADED。
+            player.onFileLoaded = { fileLoaded = true }
             player.play(uri)
-        }
-        if (ready && surfaceReady) {
-            // 断点续播：优先用 MainActivity 传进来的历史项 position，其次才是本机 recent 单条
-            val resumeAtSec = if (resumePositionMs > 0L) {
-                resumePositionMs / 1000f
-            } else {
-                val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-                if (recent.getString("uri", null) == uri) recent.getFloat("position", 0f) else 0f
-            }
-            if (resumeAtSec > 5f) {
-                delay(900)
-                player.seekTo(resumeAtSec.toDouble())
-            }
         }
         var lastPersistMs = 0L
         var lastReportedAspect = 0f
@@ -813,6 +806,25 @@ fun PlayerScreen(
                 timerRemainingSec = ((timerEndMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L).toInt()
             }
             delay(1000)
+        }
+    }
+
+    LaunchedEffect(ready, surfaceReady, uri) {
+        if (ready && surfaceReady && !resumeApplied) {
+            // 断点续播等待 FILE_LOADED，但不阻塞下方的播放状态/缓冲轮询。
+            val resumeAtSec = if (resumePositionMs > 0L) {
+                resumePositionMs / 1000f
+            } else {
+                val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+                if (recent.getString("uri", null) == uri) recent.getFloat("position", 0f) else 0f
+            }
+            if (resumeAtSec > 5f) {
+                val loaded = withTimeoutOrNull(30_000L) {
+                    androidx.compose.runtime.snapshotFlow { fileLoaded }.first { it }
+                } ?: false
+                if (loaded) player.seekTo(resumeAtSec.toDouble())
+            }
+            resumeApplied = true
         }
     }
 
@@ -1786,17 +1798,23 @@ fun PlayerScreen(
                             }
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                        Text("长按倍速（按住画面加速，松手恢复）", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
-                        listOf("1.5×" to "1.5", "2×" to "2.0", "2.5×" to "2.5", "3×" to "3.0", "4×" to "4.0", "6×" to "6.0", "8×" to "8.0").forEach { option ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                longPressSpeed = option.second
-                                playerPrefs.edit().putString("long-press-speed", option.second).apply()
-                            }.padding(vertical = 12.dp)) {
-                                Text(
-                                    option.first + if (option.second == longPressSpeed) " ✓" else "",
-                                    color = if (option.second == longPressSpeed) PlayerAccent else AppTheme.colors.text
-                                )
+                        val adjustableLongPressSpeed = (longPressSpeed.toFloatOrNull() ?: 2f).coerceIn(1.5f, 8f)
+                        Text("长按倍速（按住画面加速，松手恢复）", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
+                        Text("当前：${String.format(java.util.Locale.US, "%.1f", adjustableLongPressSpeed)}×", color = AppTheme.colors.text, fontSize = 14.sp)
+                        Slider(
+                            value = adjustableLongPressSpeed,
+                            onValueChange = { value ->
+                                longPressSpeed = String.format(java.util.Locale.US, "%.1f", value)
+                            },
+                            valueRange = 1.5f..8f,
+                            steps = 12,
+                            onValueChangeFinished = {
+                                playerPrefs.edit().putString("long-press-speed", longPressSpeed).apply()
                             }
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("1.5×", color = Muted, fontSize = 11.sp)
+                            Text("8.0×", color = Muted, fontSize = 11.sp)
                         }
                     } else {
                         Row(Modifier.fillMaxWidth().clickable {

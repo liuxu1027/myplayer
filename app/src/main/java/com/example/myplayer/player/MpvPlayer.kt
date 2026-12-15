@@ -27,6 +27,7 @@ class MpvPlayer {
      * mpv event loop observes end-of-file (MPV_END_FILE_REASON_EOF).
      */
     var onEofReached: (() -> Unit)? = null
+    var onFileLoaded: (() -> Unit)? = null
 
     private external fun nativeCreate(context: Context): Boolean
     private external fun nativeSetSurface(surface: Surface?)
@@ -55,6 +56,12 @@ class MpvPlayer {
     @Suppress("unused")
     fun onNativeEofReached() {
         Handler(Looper.getMainLooper()).post { onEofReached?.invoke() }
+    }
+
+    /** Called by MPV_EVENT_FILE_LOADED; deliver the callback on the main thread. */
+    @Suppress("unused")
+    fun onNativeFileLoaded() {
+        Handler(Looper.getMainLooper()).post { onFileLoaded?.invoke() }
     }
 
     fun initialize(context: Context): Boolean {

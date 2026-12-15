@@ -142,37 +142,38 @@ static void handleLogMessage(mpv_event_log_message *msg) {
     }
 }
 
-// Called on the native event thread when playback reaches end-of-file.
-// Attaches to the JVM for the duration of the call only.
-static void notifyEofReached() {
+// Dispatch native mpv events to the Kotlin wrapper on the main thread.
+static void notifyPlayerCallback(const char *methodName) {
     if (!g_vm || !g_player) return;
     JNIEnv *env = nullptr;
     bool attached = false;
     if (g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
         if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
-            LOGE("failed to attach event thread to JVM for EOF callback");
+            LOGE("failed to attach event thread to JVM for %s callback", methodName);
             return;
         }
         attached = true;
     }
     jclass cls = env->GetObjectClass(g_player);
     if (cls) {
-        // Must match MpvPlayer.onNativeEofReached(): ()V in Kotlin.
-        jmethodID mid = env->GetMethodID(cls, "onNativeEofReached", "()V");
+        jmethodID mid = env->GetMethodID(cls, methodName, "()V");
         if (mid) {
             env->CallVoidMethod(g_player, mid);
             if (env->ExceptionCheck()) {
-                LOGE("exception in onNativeEofReached callback");
+                LOGE("exception in %s callback", methodName);
                 env->ExceptionClear();
             }
         } else {
-            LOGE("MpvPlayer.onNativeEofReached()V not found");
+            LOGE("MpvPlayer.%s()V not found", methodName);
             if (env->ExceptionCheck()) env->ExceptionClear();
         }
         env->DeleteLocalRef(cls);
     }
     if (attached) g_vm->DetachCurrentThread();
 }
+
+static void notifyEofReached() { notifyPlayerCallback("onNativeEofReached"); }
+static void notifyFileLoaded() { notifyPlayerCallback("onNativeFileLoaded"); }
 
 static void eventLoop(mpv_handle *handle) {
     while (g_eventLoopRunning.load()) {
@@ -183,6 +184,10 @@ static void eventLoop(mpv_handle *handle) {
                 return;
             case MPV_EVENT_LOG_MESSAGE:
                 handleLogMessage(static_cast<mpv_event_log_message *>(event->data));
+                break;
+            case MPV_EVENT_FILE_LOADED:
+                LOGI("file loaded");
+                notifyFileLoaded();
                 break;
             case MPV_EVENT_END_FILE: {
                 auto *endFile = static_cast<mpv_event_end_file *>(event->data);
