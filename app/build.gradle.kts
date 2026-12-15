@@ -104,4 +104,5 @@ dependencies {
     // 字幕文件夹用 DocumentFile.fromTreeUri 列文件（选字幕窗口/同名自动加载）
     implementation("androidx.documentfile:documentfile:1.0.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }
