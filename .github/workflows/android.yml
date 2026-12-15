@@ -112,6 +112,9 @@ jobs:
             echo "::warning::RELEASE_KEYSTORE_PASSWORD or RELEASE_KEY_ALIAS is not set; skipping keystore verification, the release build will fall back to debug signing."
           fi
 
+      - name: Run unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
