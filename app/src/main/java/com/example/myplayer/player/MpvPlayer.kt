@@ -143,6 +143,10 @@ class MpvPlayer {
     fun lastError(): String = if (initialized) nativeGetLastError() else ""
 
     fun release() {
+        // Clear callbacks before native teardown; already-posted main-thread
+        // notifications then become harmless no-ops.
+        onEofReached = null
+        onFileLoaded = null
         if (initialized) nativeDestroy()
         initialized = false
         pendingSurface = null
