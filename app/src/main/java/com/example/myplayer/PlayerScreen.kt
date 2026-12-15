@@ -731,25 +731,6 @@ fun PlayerScreen(
             player.onFileLoaded = { fileLoaded = true }
             player.play(uri)
         }
-    LaunchedEffect(ready, surfaceReady, uri) {
-        if (ready && surfaceReady && !resumeApplied) {
-            // 断点续播等待 FILE_LOADED，但不阻塞下方的播放状态/缓冲轮询。
-            val resumeAtSec = if (resumePositionMs > 0L) {
-                resumePositionMs / 1000f
-            } else {
-                val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-                if (recent.getString("uri", null) == uri) recent.getFloat("position", 0f) else 0f
-            }
-            if (resumeAtSec > 5f) {
-                val loaded = withTimeoutOrNull(30_000L) {
-                    androidx.compose.runtime.snapshotFlow { fileLoaded }.first { it }
-                } ?: false
-                if (loaded) player.seekTo(resumeAtSec.toDouble())
-            }
-            resumeApplied = true
-        }
-    }
-
         var lastPersistMs = 0L
         var lastReportedAspect = 0f
         var tick = 0
@@ -825,6 +806,25 @@ fun PlayerScreen(
                 timerRemainingSec = ((timerEndMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L).toInt()
             }
             delay(1000)
+        }
+    }
+
+    LaunchedEffect(ready, surfaceReady, uri) {
+        if (ready && surfaceReady && !resumeApplied) {
+            // 断点续播等待 FILE_LOADED，但不阻塞下方的播放状态/缓冲轮询。
+            val resumeAtSec = if (resumePositionMs > 0L) {
+                resumePositionMs / 1000f
+            } else {
+                val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
+                if (recent.getString("uri", null) == uri) recent.getFloat("position", 0f) else 0f
+            }
+            if (resumeAtSec > 5f) {
+                val loaded = withTimeoutOrNull(30_000L) {
+                    androidx.compose.runtime.snapshotFlow { fileLoaded }.first { it }
+                } ?: false
+                if (loaded) player.seekTo(resumeAtSec.toDouble())
+            }
+            resumeApplied = true
         }
     }
 
