@@ -337,9 +337,36 @@ fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
     return result
 }
 
-fun readPlaybackHistory(raw: String?): List<Triple<String, String, Float>> = runCatching {
+data class PlaybackHistoryItem(
+    val uri: String,
+    val name: String,
+    val position: Float,
+    val duration: Float = 0f,
+    val updated: Long = 0L
+)
+
+fun readPlaybackHistory(raw: String?): List<PlaybackHistoryItem> = runCatching {
     val array = org.json.JSONArray(raw ?: "[]")
-    (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { Triple(it.optString("uri"), it.optString("name"), it.optDouble("position", 0.0).toFloat()) } }.filter { it.first.isNotBlank() }
+    (0 until array.length()).mapNotNull { i ->
+        array.optJSONObject(i)?.let { obj ->
+            PlaybackHistoryItem(
+                uri = obj.optString("uri"),
+                name = obj.optString("name"),
+                position = obj.optDouble("position", 0.0).toFloat(),
+                duration = obj.optDouble("duration", 0.0).toFloat(),
+                updated = obj.optLong("updated", 0L)
+            )
+        }
+    }.filter { it.uri.isNotBlank() }
 }.getOrDefault(emptyList())
 
-fun writePlaybackHistory(items: List<Triple<String, String, Float>>): String = org.json.JSONArray().apply { items.forEach { put(org.json.JSONObject().put("uri", it.first).put("name", it.second).put("position", it.third.toDouble())) } }.toString()
+fun writePlaybackHistory(items: List<PlaybackHistoryItem>): String = org.json.JSONArray().apply {
+    items.forEach { item ->
+        put(org.json.JSONObject()
+            .put("uri", item.uri)
+            .put("name", item.name)
+            .put("position", item.position.toDouble())
+            .put("duration", item.duration.toDouble())
+            .put("updated", item.updated))
+    }
+}.toString()
