@@ -964,8 +964,15 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             else -> "video-aspect-override"
         }
         val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
-        // 主题当前值读内存里的 themeMode（和 prefs 同步），切了立刻重组整棵树
-        val current = if (setting == "主题") themeMode else prefs.getString(prefKey, null)
+        var longPressSpeed by remember(setting) {
+            mutableFloatStateOf((prefs.getString("long-press-speed", "2.0")?.toFloatOrNull() ?: 2f).coerceIn(1.5f, 8f))
+        }
+        // 主题当前值读内存里的 themeMode（和 prefs 同步），播放速度默认 1.0×。
+        val current = when (setting) {
+            "主题" -> themeMode
+            "播放速度" -> prefs.getString(prefKey, "1.0")
+            else -> prefs.getString(prefKey, null)
+        }
         AlertDialog(
             onDismissRequest = { selectedSetting = null },
             title = { Text(setting) },
@@ -987,6 +994,24 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                             })
                             Spacer(Modifier.width(8.dp))
                             Text(choice.first, color = AppTheme.colors.text)
+                        }
+                    }
+                    if (setting == "播放速度") {
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
+                        Text("长按倍速（按住画面加速，松手恢复）", color = AppTheme.colors.text, fontSize = 13.sp)
+                        Text("当前：${String.format(java.util.Locale.US, "%.1f", longPressSpeed)}×", color = AppTheme.colors.text, fontSize = 13.sp)
+                        Slider(
+                            value = longPressSpeed,
+                            onValueChange = { longPressSpeed = it },
+                            valueRange = 1.5f..8f,
+                            steps = 12,
+                            onValueChangeFinished = {
+                                prefs.edit().putString("long-press-speed", String.format(java.util.Locale.US, "%.1f", longPressSpeed)).apply()
+                            }
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("1.5×", color = Muted, fontSize = 11.sp)
+                            Text("8.0×", color = Muted, fontSize = 11.sp)
                         }
                     }
                 }
