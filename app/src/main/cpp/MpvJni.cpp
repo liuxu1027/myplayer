@@ -518,7 +518,7 @@ static std::string jsonEscape(const std::string &value) {
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;
-            case '\n': out += "\n"; break;
+            case '\n': out += "\\n"; break;
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
             case '\b': out += "\\b"; break;
