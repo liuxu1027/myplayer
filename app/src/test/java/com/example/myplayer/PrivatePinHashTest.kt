@@ -29,7 +29,7 @@ class PrivatePinHashTest {
 
     @Test
     fun malformedStoredHashesFailClosed() {
-        assertFalse(verifyPinHash("123456", "pbkdf2_sha256$999999999$bad$bad"))
+        assertFalse(verifyPinHash("123456", "pbkdf2_sha256\\$999999999\\$bad\\$bad"))
         assertFalse(verifyPinHash("１２３４５６", hashPin("123456")))
     }
 
