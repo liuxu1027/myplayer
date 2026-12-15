@@ -1185,8 +1185,9 @@ private fun HomeScreen(
     // 隐藏空间的影片不出现在首页：最近播放是私密影片时，顺延到最新一条非私密记录
     val lastPlayed: PlaybackHistoryItem? = if (recentUri != null && recentUri !in privateUris && (recentName ?: "") !in privateNames) {
         val previous = history.firstOrNull { it.uri == recentUri }
+        val recentDuration = recentPrefs.getFloat("duration", 0f).takeIf { it > 0f } ?: previous?.duration ?: 0f
         PlaybackHistoryItem(recentUri!!, recentName ?: "最近播放", recentPosition,
-            recentPrefs.getFloat("duration", previous?.duration ?: 0f), previous?.updated ?: 0L)
+            recentDuration, previous?.updated ?: 0L)
     } else history.firstOrNull { it.uri !in privateUris && it.name !in privateNames }
     var showHistory by remember { mutableStateOf(false) }
     var showHiddenMenu by remember { mutableStateOf(false) }
