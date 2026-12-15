@@ -646,23 +646,6 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         scanPaths(hiddenPath, target.absolutePath)
         return true
     }
-    fun applyHide(items: List<LibraryMedia>) {
-        val succeeded = items.filter { item ->
-            item.name.endsWith(HIDE_SUFFIX) || renameDisplayName(item.uri, item.name + HIDE_SUFFIX, "application/octet-stream", "Download/.myhide")
-        }
-        if (succeeded.isNotEmpty()) {
-            privateRecords = (privateRecords + succeeded).distinctBy { it.uri }
-            writePrivateRecords(privatePrefs, privateRecords)
-            setPrivate(succeeded.map { it.uri }, true)
-        }
-        val failed = items.size - succeeded.size
-        fileOpMessage = when {
-            failed == 0 -> "已隐藏 ${succeeded.size} 个文件，媒体库和相册里也看不到了"
-            succeeded.isEmpty() -> "隐藏失败：$lastRenameError"
-            else -> "已隐藏 ${succeeded.size} 个，$failed 个失败：$lastRenameError"
-        }
-        refreshLibrary()
-    }
     fun applyUnhide(items: List<LibraryMedia>) {
         val succeeded = items.filter { item -> renameDisplayName(item.uri, item.name, item.mime, item.folder.takeIf { it.isNotBlank() && it != "设备媒体" } ?: "Download") }
         if (succeeded.isNotEmpty()) {
