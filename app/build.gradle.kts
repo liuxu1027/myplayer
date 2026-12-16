@@ -22,13 +22,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.liuxu1027.myplayer"
+        applicationId = "com.example.myplayer"
         minSdk = 23
         targetSdk = 35
-        // CI 自动递增：versionCode = 构建号，versionName = 0.1.构建号；本地构建回退 3 / 0.1.2
-        val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        versionCode = buildNumber ?: 3
-        versionName = if (buildNumber != null) "0.1.$buildNumber" else "0.1.2"
+        versionCode = 3
+        versionName = "0.1.2"
         // Must match mpv-android's NDK r30 used to build libmpv.so.
         ndkVersion = "30.0.16248370"
 
