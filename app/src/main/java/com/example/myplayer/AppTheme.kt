@@ -10,7 +10,7 @@ const val THEME_DARK = "dark"
 const val THEME_LIGHT = "light"
 
 fun readThemeMode(context: android.content.Context): String =
-    context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
+    context.getSharedPreferences(PreferenceFiles.PLAYER_SETTINGS, android.content.Context.MODE_PRIVATE)
         .getString(THEME_PREF_KEY, THEME_DARK) ?: THEME_DARK
 
 // 主题色：语义色，界面底色/面板/文字/强调色/描边都走这里；
