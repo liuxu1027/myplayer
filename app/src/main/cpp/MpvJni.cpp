@@ -336,8 +336,16 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCreate(JNIEnv *env, jobject thi
     }
     // Screenshot target (PlayerScreen issues the "screenshot" command):
     // /storage/emulated/0/Pictures/MyPlayer, created here if missing.
-    mkdirs(kScreenshotDir);
-    mpv_set_option_string(g_mpv, "screenshot-directory", kScreenshotDir);
+    // 截图实际走 screenshotToFile+MediaStore；默认目录用应用私有 filesDir，
+    // 不再硬编码外部路径 mkdirs（无所有文件权限时必然失败）
+    {
+        std::string filesDir = filesDirPath(env, context);
+        if (!filesDir.empty()) {
+            std::string shotDir = filesDir + "/screenshots";
+            mkdirs(shotDir.c_str());
+            mpv_set_option_string(g_mpv, "screenshot-directory", shotDir.c_str());
+        }
+    }
 
     int result = mpv_initialize(g_mpv);
     if (result < 0) {
@@ -414,6 +422,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeLoad(JNIEnv *env, jobject, jstr
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !uri) return;
     const char *value = env->GetStringUTFChars(uri, nullptr);
+    if (!value) return;
     const char *args[] = {"loadfile", value, nullptr};
     int result = mpv_command(g_mpv, args);
     if (result < 0) LOGE("loadfile failed: %s", mpv_error_string(result));
@@ -426,6 +435,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeAddSubtitle(JNIEnv *env, jobjec
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !path) return JNI_FALSE;
     const char *value = env->GetStringUTFChars(path, nullptr);
+    if (!value) return JNI_FALSE;
     const char *args[] = {"sub-add", value, "select", nullptr};
     int result = mpv_command(g_mpv, args);
     env->ReleaseStringUTFChars(path, value);
@@ -444,6 +454,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeScreenshotToFile(JNIEnv *env, j
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !path) return JNI_FALSE;
     const char *value = env->GetStringUTFChars(path, nullptr);
+    if (!value) return JNI_FALSE;
     const char *args[] = {"screenshot-to-file", value, nullptr};
     int result = mpv_command(g_mpv, args);
     env->ReleaseStringUTFChars(path, value);
@@ -459,6 +470,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeLoadConfigFile(JNIEnv *env, job
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !path) return JNI_FALSE;
     const char *value = env->GetStringUTFChars(path, nullptr);
+    if (!value) return JNI_FALSE;
     int result = mpv_load_config_file(g_mpv, value);
     env->ReleaseStringUTFChars(path, value);
     if (result < 0) {
@@ -473,7 +485,9 @@ Java_com_example_myplayer_player_MpvPlayer_nativeSetProperty(JNIEnv *env, jobjec
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !name || !value) return;
     const char *property = env->GetStringUTFChars(name, nullptr);
+    if (!property) return;
     const char *setting = env->GetStringUTFChars(value, nullptr);
+    if (!setting) { env->ReleaseStringUTFChars(name, property); return; }
     int result = mpv_set_property_string(g_mpv, property, setting);
     if (result < 0) LOGE("setting property %s failed: %s", property, mpv_error_string(result));
     env->ReleaseStringUTFChars(name, property);
@@ -486,6 +500,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeCommand(JNIEnv *env, jobject, j
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !command) return;
     const char *value = env->GetStringUTFChars(command, nullptr);
+    if (!value) return;
     const char *args[] = {value, nullptr};
     int result = mpv_command(g_mpv, args);
     if (result < 0) LOGE("mpv command failed: %s", mpv_error_string(result));
@@ -591,6 +606,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetDouble(JNIEnv *env, jobject,
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !property) return -1.0;
     const char *name = env->GetStringUTFChars(property, nullptr);
+    if (!name) return -1.0;
     double value = -1.0;
     int result = mpv_get_property(g_mpv, name, MPV_FORMAT_DOUBLE, &value);
     env->ReleaseStringUTFChars(property, name);
@@ -602,6 +618,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetString(JNIEnv *env, jobject,
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_mpv || !property) return env->NewStringUTF("");
     const char *name = env->GetStringUTFChars(property, nullptr);
+    if (!name) return env->NewStringUTF("");
     char *value = nullptr;
     int result = mpv_get_property(g_mpv, name, MPV_FORMAT_STRING, &value);
     env->ReleaseStringUTFChars(property, name);

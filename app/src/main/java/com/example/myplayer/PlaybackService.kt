@@ -32,11 +32,14 @@ object PlaybackControl {
 // 播放器打开期间调一次（之后每次暂停/切歌也调，刷新通知）；退出播放器时调 stopPlaybackService
 fun startOrUpdatePlaybackService(context: Context) {
     val intent = Intent(context, PlaybackService::class.java).setAction(PlaybackService.ACTION_UPDATE)
-    if (PlaybackService.isRunning) {
-        context.startService(intent)
-    } else {
-        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
-        else context.startService(intent)
+    // 后台启动前台服务可能抛 ForegroundServiceStartNotAllowedException，保活失败不崩播放器
+    runCatching {
+        if (PlaybackService.isRunning) {
+            context.startService(intent)
+        } else {
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
     }
 }
 
@@ -64,6 +67,16 @@ class PlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 无论什么 action 先进前台：被广播拉起时若跳过 startForeground，
+        // 5 秒后系统抛 ForegroundServiceDidNotStartInTimeException 崩溃
+        runCatching {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }
         when (intent?.action) {
             ACTION_TOGGLE -> {
                 PlaybackControl.onTogglePause?.invoke()
@@ -77,14 +90,7 @@ class PlaybackService : Service() {
                 PlaybackControl.onPrev?.invoke()
                 updateNotification()
             }
-            else -> {
-                val notification = buildNotification()
-                if (Build.VERSION.SDK_INT >= 29) {
-                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
-            }
+            else -> updateNotification()
         }
         return START_NOT_STICKY
     }

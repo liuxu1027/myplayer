@@ -558,7 +558,7 @@ fun PlayerScreen(
             addAction(Intent.ACTION_USER_PRESENT)
         }
         androidx.core.content.ContextCompat.registerReceiver(
-            context, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            context, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_EXPORTED
         )
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
@@ -581,7 +581,11 @@ fun PlayerScreen(
     }
 
     DisposableEffect(player, uri) {
-        initState = if (player.initialize(context)) 1 else 2
+        // initialize 含 CA 证书拼接+mpv_initialize，放 IO 线程不卡主线程；就绪后回主线程做原有设置
+        val initJob = scope.launch(Dispatchers.IO) {
+            val ok = player.initialize(context)
+            withContext(Dispatchers.Main) {
+        initState = if (ok) 1 else 2
         if (initState == 1) {
             // 播到结尾：JNI 事件循环回调（MpvPlayer.onEofReached，另一侧改造中）
             player.onEofReached = { handleEofOnce() }
@@ -688,7 +692,9 @@ fun PlayerScreen(
             applyVideoFilters()
             applyAudioFilters()
         }
-        onDispose { player.onEofReached = null; player.onFileLoaded = null; onBackgroundAudioChanged(false); saveHistory(); player.release(); PlaybackControl.clear(); stopPlaybackService(context) }
+            }
+        }
+        onDispose { initJob.cancel(); player.onEofReached = null; player.onFileLoaded = null; onBackgroundAudioChanged(false); saveHistory(); player.release(); PlaybackControl.clear(); stopPlaybackService(context) }
     }
 
     // 同名字幕自动加载：切到新视频后，在后台扫已设的字幕文件夹，找到同名的就自动加载（只加载一个；中途手动关掉不会再加回来）
