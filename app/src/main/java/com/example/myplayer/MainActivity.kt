@@ -283,12 +283,14 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     var removedFolders by remember { mutableStateOf(libraryPrefs.getStringSet("removed_folders", emptySet())?.toSet() ?: emptySet()) }
     var addedFolders by remember { mutableStateOf(libraryPrefs.getStringSet("added_folders", emptySet())?.toSet() ?: emptySet()) }
     var nomediaFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var excludeMusic by remember { mutableStateOf(libraryPrefs.getBoolean("exclude_music", false)) }
     var settingsPage by remember { mutableStateOf("main") }
     fun applyLibraryFilter() {
         fun excluded(folder: String, set: Set<String>) = set.any { folder == it || folder.startsWith("$it/") }
         library = allLibrary.filter { item ->
             !excluded(item.folder, hiddenFolders) && !excluded(item.folder, removedFolders) &&
-                item.folder !in nomediaFolders && item.uri !in privateUris
+                item.folder !in nomediaFolders && item.uri !in privateUris &&
+                !(excludeMusic && item.mime.startsWith("audio/"))
         }
     }
     fun setPrivate(uris: List<String>, hidden: Boolean) {
@@ -913,7 +915,13 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                         onToggleHidden = { selected -> selected.forEach { folder -> setFolderHidden(folder, folder !in hiddenFolders) } },
                         onRemove = { selected -> selected.forEach { folder -> removeFolder(folder) } },
                         onAdd = { folderPicker.launch(null) },
-                        onRefresh = { refreshLibrary() }
+                        onRefresh = { refreshLibrary() },
+                        excludeMusic = excludeMusic,
+                        onExcludeMusicChange = { value ->
+                            excludeMusic = value
+                            libraryPrefs.edit().putBoolean("exclude_music", value).apply()
+                            applyLibraryFilter()
+                        }
                     )
                     "helpdoc" -> HelpDocPage(
                         modifier = Modifier.padding(padding),
@@ -2617,7 +2625,9 @@ private fun FolderPickerPage(
     onToggleHidden: (Set<String>) -> Unit,
     onRemove: (Set<String>) -> Unit,
     onAdd: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    excludeMusic: Boolean = false,
+    onExcludeMusicChange: (Boolean) -> Unit = {}
 ) {
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
@@ -2626,7 +2636,20 @@ private fun FolderPickerPage(
             Text("文件夹", color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("⟳", color = Accent, fontSize = 22.sp, modifier = Modifier.clickable { onRefresh() }.padding(8.dp))
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth().clickable { onExcludeMusicChange(!excludeMusic) }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = excludeMusic, onCheckedChange = { onExcludeMusicChange(it) }, colors = CheckboxDefaults.colors(checkedColor = Accent, uncheckedColor = Muted))
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text("排除音乐", color = AppTheme.colors.text, fontSize = 15.sp)
+                Text("媒体库不显示音频文件，只留视频", color = Muted, fontSize = 12.sp)
+            }
+        }
+        HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
+        Spacer(Modifier.height(8.dp))
         if (folders.isEmpty()) {
             Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Text("还没有文件夹", color = AppTheme.colors.text, fontSize = 18.sp)

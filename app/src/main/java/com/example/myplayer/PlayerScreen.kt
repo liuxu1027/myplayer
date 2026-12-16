@@ -581,6 +581,7 @@ fun PlayerScreen(
     }
 
     DisposableEffect(player, uri) {
+        initState = 0
         // initialize 含 CA 证书拼接+mpv_initialize，放 IO 线程不卡主线程；就绪后回主线程做原有设置
         val initJob = scope.launch(Dispatchers.IO) {
             val ok = player.initialize(context)

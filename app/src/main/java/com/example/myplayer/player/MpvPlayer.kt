@@ -98,7 +98,8 @@ class MpvPlayer {
     fun loadConfigFile(path: String): Boolean = if (initialized) nativeLoadConfigFile(path) else false
 
     fun play(uri: String) {
-        check(initialized) { "libmpv is not initialized" }
+        // 异步初始化期间可能被提前调用，未就绪直接忽略不崩
+        if (!initialized) return
         nativeLoad(uri)
     }
 
