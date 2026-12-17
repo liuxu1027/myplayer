@@ -3,6 +3,9 @@ name: Build libmpv native libraries
 on:
   workflow_dispatch:
   push:
+    # S-09：只在主分支上自动触发——任何特性分支碰 native/** 都跑一次 6 小时全量构建太浪费；
+    # 特性分支需要时用 workflow_dispatch 手动触发。
+    branches: [ "main", "master" ]
     paths:
       - ".github/workflows/build-libmpv.yml"
       - "native/**"
@@ -90,4 +93,5 @@ jobs:
             native-output/libmpv-arm64-v8a.tar.gz
             native-output/SHA256SUMS.txt
           if-no-files-found: error
-          retention-days: 30
+          # S-05：产物保留期拉长（android.yml 依赖它出 APK，过期会让 APK 构建断供）
+          retention-days: 90
