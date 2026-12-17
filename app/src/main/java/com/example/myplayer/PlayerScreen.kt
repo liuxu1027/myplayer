@@ -1435,7 +1435,7 @@ fun PlayerScreen(
                     FloatingPlayerButton("▣", "画中画") {
                         if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { act ->
                             val builder = android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio)
-                            act.pipSourceRectHint?.takeIf { !it.isEmpty }?.let { builder.setSourceRectHint(it) }
+                            (act as? MainActivity)?.pipSourceRectHint?.takeIf { !it.isEmpty }?.let { builder.setSourceRectHint(it) }
                             act.enterPictureInPictureMode(builder.build())
                         }
                     }
