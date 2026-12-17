@@ -62,7 +62,9 @@ fun PosterArt(label: String, modifier: Modifier, variant: Int) {
     }
 }
 
-// Round-2：视频缩略图（系统 MediaStore 缩略图缓存）；音频显示音符占位
+// Round-2：视频缩略图（系统 MediaStore 缩略图缓存）；音频显示音符占位。
+// 已知限制（S-08）：缩略图需要 Android 10+——loadThumbnail 是 API 29 接口，
+// Android 6–9 只显示图标占位，已在 README 与帮助文档「兼容性说明」注明。
 @Composable
 fun VideoThumbnail(uri: String, isVideo: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current

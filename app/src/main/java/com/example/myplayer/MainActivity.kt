@@ -757,10 +757,18 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             refreshLibrary()
         }
     }
-    // 忘记 PIN 重置：清 PIN，并把隐藏的文件全部移回正常列表（改名的改回原名）
+    // 忘记 PIN 重置：先把隐藏的文件全部移回正常列表（改名的改回原名）。
+    // S-03：全部移出成功才清 PIN——顺序反了会在无"所有文件访问"授权时留下
+    // "无锁隐藏空间"中间态（PIN 已清、文件还在隐藏）。
     fun resetPrivatePin() {
-        writePinHash(context, null)
+        val hiddenNow = privateUris.size
         requestUnhide(privateUris.toList())
+        if (privateUris.isEmpty()) {
+            writePinHash(context, null)
+            fileOpMessage = if (hiddenNow == 0) "已重置 PIN" else "已重置 PIN，并把 $hiddenNow 个文件移回正常列表"
+        } else {
+            fileOpMessage = "有文件仍在隐藏空间（可能需要先授予“所有文件访问”权限），PIN 未清除；把文件全部移出后可再次重置"
+        }
     }
     LaunchedEffect(Unit) {
         // 后台预拼 CA 证书包，播放页同步初始化不卡主线程

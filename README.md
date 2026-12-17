@@ -8,7 +8,7 @@ MyPlayer 是一款基于 Kotlin、Jetpack Compose 和 libmpv 的 Android 音视�
 - 通过 JNI/C++ 调用 libmpv，原生 ABI 当前为 `arm64-v8a`。
 - GitHub Actions 分别构建 libmpv 原生依赖和 Android APK。
 - 已在实体设备上验证本地播放及主要播放器交互；**HTTP/HTTPS 等网络播放仍待专项验证**，不能仅凭 APK 构建成功认定网络协议、TLS 和站点兼容性全部正常。
-- 当前 applicationId 为 `com.example.myplayer`，正式发布前应确定最终包名。
+- 当前 applicationId 为 `com.liuxu1027.myplayer`（CI 构建时 versionCode 自动取构建号，本地构建回退为固定值）。
 
 ## 已实现的主要功能
 
@@ -22,6 +22,10 @@ MyPlayer 是一款基于 Kotlin、Jetpack Compose 和 libmpv 的 Android 音视�
 ### 隐藏空间的安全边界
 
 隐藏空间目前不是加密保险箱：文件通过改名方式隐藏，并没有对文件内容进行加密。具备设备存储访问权限、root 权限或其他文件管理能力的人仍可能访问文件。PIN 哈希使用 PBKDF2 与随机盐，并对连续失败尝试施加临时锁定；这提高了本地 PIN 验证的抗猜测能力，但不能替代文件加密或设备级安全。旧版四位 PIN 在验证成功后会要求升级为至少六位。应用备份已关闭，以避免应用私有目录中的隐藏记录和设置随 Android 备份迁移；这也意味着应用设置不会通过系统备份自动恢复。
+
+### 已知限制
+
+- 缩略图需要 Android 10+：文件页、分类页和首页海报的视频封面使用系统 `ContentResolver.loadThumbnail` 接口（API 29+），Android 6–9 设备只显示播放图标占位，不会生成封面图。这是系统接口限制，不影响播放和其他功能（帮助文档「兼容性说明」同此说明）。
 
 ## 构建环境
 

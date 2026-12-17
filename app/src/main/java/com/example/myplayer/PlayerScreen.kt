@@ -93,7 +93,21 @@ fun PlayerScreen(
     val activity = context as? android.app.Activity
     val view = LocalView.current
     val pipMode = (activity as? MainActivity)?.pipMode ?: false
-    val displayName = remember(uri) { var n = uri.substringAfterLast('/').substringBefore('?'); runCatching { context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n } }; n.removeSuffix(".myhide").ifBlank { "媒体播放" } }
+    // S-07：ContentResolver.query 是 Binder 调用，不能在 remember 块（主线程）里同步做。
+    // 先用 URI 推断的兜底名立即显示，再异步查询真实显示名替换。
+    var displayName by remember(uri) {
+        mutableStateOf(
+            uri.substringAfterLast('/').substringBefore('?').removeSuffix(".myhide").ifBlank { "媒体播放" }
+        )
+    }
+    LaunchedEffect(uri) {
+        val resolved = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+        }
+        if (resolved != null) displayName = resolved.removeSuffix(".myhide").ifBlank { "媒体播放" }
+    }
     BackHandler(enabled = true) { onBack() }
 
     // Immersive playback: hide both status and navigation bars, then restore
@@ -118,6 +132,13 @@ fun PlayerScreen(
                 decor.systemUiVisibility = oldVisibility
             }
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            // S-02：手势调的是窗口亮度，退出播放器必须还原，
+            // 否则首页/设置会继承播放器里调出的亮度（调到 2% 后整个 App 全黑）。
+            window?.let { w ->
+                val attrs = w.attributes
+                attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                w.attributes = attrs
+            }
         }
     }
 
@@ -149,7 +170,13 @@ fun PlayerScreen(
     var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var infoPanelVisible by remember { mutableStateOf(false) }
     var fileSize by remember { mutableLongStateOf(-1L) }
-    val mediaMime = remember(uri) { runCatching { context.contentResolver.getType(android.net.Uri.parse(uri)) }.getOrNull().orEmpty() }
+    // S-07：getType 同样是 Binder 调用，挪到 IO 线程异步取
+    var mediaMime by remember(uri) { mutableStateOf("") }
+    LaunchedEffect(uri) {
+        mediaMime = withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.getType(android.net.Uri.parse(uri)) }.getOrNull().orEmpty()
+        }
+    }
     var activeTool by remember { mutableStateOf<String?>(null) }
     var subtitleSettingsVisible by remember { mutableStateOf(false) }
     val playerPrefs = remember { context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE) }
@@ -855,11 +882,14 @@ fun PlayerScreen(
     BackHandler(enabled = moreExpanded) { moreExpanded = false; moreSub = null }
 
     LaunchedEffect(uri) {
-        fileSize = runCatching {
-            context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)) else -1L
-            } ?: -1L
-        }.getOrDefault(-1L)
+        // S-07：查询文件大小也是 Binder 调用，挪到 IO 线程
+        fileSize = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)) else -1L
+                } ?: -1L
+            }.getOrDefault(-1L)
+        }
     }
 
     LaunchedEffect(timerActive, timerMinutes) { if (timerActive && timerMinutes > 0) { delay(timerMinutes * 60_000L); player.setPaused(true); playing = false; timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0 } }
@@ -1008,8 +1038,13 @@ fun PlayerScreen(
                             last = change.position
                         }
                     } while (event.changes.any { it.pressed })
-                    if (!multi && mode == 1 && dragOffset != 0f) {
-                        player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
+                    // S-01：横滑快进可能被双指缩放中途接管（mode 被改写成 3），收尾不能只看
+                    // !multi && mode == 1——否则 dragOffset/seekPreview 残留：预览框与提示常驻、
+                    // 抽帧协程永久空转、下次拖动从脏值起跳。只要拖动预览出现过就在此落定并复位。
+                    if (seekPreview >= 0f) {
+                        if (dragOffset != 0f) {
+                            player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
+                        }
                         dragOffset = 0f
                         seekPreview = -1f
                         gestureHint = ""
