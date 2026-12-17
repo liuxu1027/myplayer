@@ -51,7 +51,6 @@ static void appendRecentLog(const std::string &line) {
 static std::thread g_eventThread;
 static std::atomic<bool> g_eventLoopRunning{false};
 
-static const char *kScreenshotDir = "/storage/emulated/0/Pictures/MyPlayer";
 
 static void mkdirs(const char *path) {
     if (!path || !*path) return;
@@ -83,7 +82,10 @@ static bool isFreshCaBundle(const std::string &path) {
     return prefix.find("BEGIN CERTIFICATE") != std::string::npos;
 }
 
+static std::mutex g_caBundleMutex;
+
 static std::string buildSystemCaBundle(const std::string &outPath) {
+    std::lock_guard<std::mutex> lock(g_caBundleMutex);
     if (isFreshCaBundle(outPath)) return outPath;
 
     const char *dirs[] = {"/system/etc/security/cacerts",
@@ -562,7 +564,12 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_example_myplayer_player_MpvPlayer_nativeGetTracks(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     jclass stringClass = env->FindClass("java/lang/String");
-    if (!g_mpv) return env->NewObjectArray(0, stringClass, nullptr);
+    if (!stringClass) return nullptr;
+    if (!g_mpv) {
+        jobjectArray empty = env->NewObjectArray(0, stringClass, nullptr);
+        env->DeleteLocalRef(stringClass);
+        return empty;
+    }
     mpv_node root{};
     int result = mpv_get_property(g_mpv, "track-list", MPV_FORMAT_NODE, &root);
     std::vector<std::string> rows;
@@ -589,6 +596,7 @@ Java_com_example_myplayer_player_MpvPlayer_nativeGetTracks(JNIEnv *env, jobject)
         env->SetObjectArrayElement(output, i, value);
         env->DeleteLocalRef(value);
     }
+    env->DeleteLocalRef(stringClass);
     return output;
 }
 
