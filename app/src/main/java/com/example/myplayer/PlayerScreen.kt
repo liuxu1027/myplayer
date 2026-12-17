@@ -83,7 +83,8 @@ fun PlayerScreen(
     onVideoAspectChanged: (android.util.Rational) -> Unit = {},
     onBackgroundAudioChanged: (Boolean) -> Unit = {},
     onPlayingChanged: (Boolean) -> Unit = {},
-    pipAspectRatio: android.util.Rational = android.util.Rational(16, 9)
+    pipAspectRatio: android.util.Rational = android.util.Rational(16, 9),
+    initialAspect: Float = 0f
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -137,7 +138,7 @@ fun PlayerScreen(
     var buffering by remember(uri) { mutableStateOf(false) }
     var bufferingPercent by remember(uri) { mutableIntStateOf(0) }
     var loadFailed by remember(uri) { mutableStateOf(false) }
-    var videoAspect by remember(uri) { mutableFloatStateOf(0f) } // 0=未确认，不按错比例框画面
+    var videoAspect by remember(uri) { mutableFloatStateOf(initialAspect) } // 媒体库宽高预置，切换瞬间比例就对；0=未知等轮询
     var videoWidth by remember { mutableIntStateOf(0) }
     var videoHeight by remember { mutableIntStateOf(0) }
     var videoFps by remember { mutableFloatStateOf(0f) }
