@@ -1066,17 +1066,10 @@ fun PlayerScreen(
         val bufferScale = maxOf(1f, minOf(2f, kotlin.math.sqrt(4_000_000f / (baseWidthPx * baseHeightPx).coerceAtLeast(1f))))
         val bufferWidthPx = (baseWidthPx * bufferScale).toInt().coerceAtLeast(1)
         val bufferHeightPx = (baseHeightPx * bufferScale).toInt().coerceAtLeast(1)
-        var aspectRebound by remember(uri) { mutableStateOf(false) }
-        LaunchedEffect(fileLoaded, videoAspect, surfaceViewRef) {
-            // 比例确认后强制重设缓冲尺寸，逼 mpv 按新比例重画（等于自动点一下画面）
-            if (fileLoaded && videoAspect > 0f && !aspectRebound) {
-                surfaceViewRef?.let { view ->
-                    aspectRebound = true
-                    delay(150)
-                    view.holder.setFixedSize(bufferWidthPx, (bufferHeightPx - 1).coerceAtLeast(1))
-                    delay(50)
-                    view.holder.setFixedSize(bufferWidthPx, bufferHeightPx)
-                }
+        LaunchedEffect(uri, initialAspect) {
+            // 切歌瞬间按媒体库宽高直接更新 PiP 小窗比例，不等轮询
+            if (initialAspect > 0f && android.os.Build.VERSION.SDK_INT >= 26) {
+                onVideoAspectChanged(android.util.Rational((initialAspect * 1000).toInt(), 1000))
             }
         }
         LaunchedEffect(videoAspect) {
