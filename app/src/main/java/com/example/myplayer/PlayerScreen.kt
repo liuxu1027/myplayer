@@ -126,6 +126,7 @@ fun PlayerScreen(
     val ready = initState == 1
     var surfaceReady by remember(uri) { mutableStateOf(false) }
     var currentSurface by remember(uri) { mutableStateOf<android.view.Surface?>(null) }
+    var surfaceViewRef by remember(uri) { mutableStateOf<android.view.SurfaceView?>(null) }
     var mediaLoadStarted by remember(uri) { mutableStateOf(false) }
     var fileLoaded by remember(uri) { mutableStateOf(false) }
     var resumeApplied by remember(uri) { mutableStateOf(false) }
@@ -1066,15 +1067,15 @@ fun PlayerScreen(
         val bufferWidthPx = (baseWidthPx * bufferScale).toInt().coerceAtLeast(1)
         val bufferHeightPx = (baseHeightPx * bufferScale).toInt().coerceAtLeast(1)
         var aspectRebound by remember(uri) { mutableStateOf(false) }
-        LaunchedEffect(fileLoaded, videoAspect, currentSurface) {
-            // 比例确认+文件加载+Surface就绪后重绑一次，逼 mpv 按新比例重画
+        LaunchedEffect(fileLoaded, videoAspect, surfaceViewRef) {
+            // 比例确认后强制重设缓冲尺寸，逼 mpv 按新比例重画（等于自动点一下画面）
             if (fileLoaded && videoAspect > 0f && !aspectRebound) {
-                currentSurface?.let { surf ->
+                surfaceViewRef?.let { view ->
                     aspectRebound = true
                     delay(150)
-                    player.setSurface(null)
+                    view.holder.setFixedSize(bufferWidthPx, (bufferHeightPx - 1).coerceAtLeast(1))
                     delay(50)
-                    player.setSurface(surf)
+                    view.holder.setFixedSize(bufferWidthPx, bufferHeightPx)
                 }
             }
         }
@@ -1097,6 +1098,7 @@ fun PlayerScreen(
                 .offset(x = maxWidth * boxOffsetFracX, y = maxHeight * boxOffsetFracY),
             factory = { ctx ->
                 SurfaceView(ctx).also { view ->
+                    surfaceViewRef = view
                     view.holder.addCallback(object : SurfaceHolder.Callback {
                         private var lastWidth = 0
                         private var lastHeight = 0
