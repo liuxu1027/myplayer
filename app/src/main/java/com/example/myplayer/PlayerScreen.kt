@@ -137,7 +137,7 @@ fun PlayerScreen(
     var buffering by remember(uri) { mutableStateOf(false) }
     var bufferingPercent by remember(uri) { mutableIntStateOf(0) }
     var loadFailed by remember(uri) { mutableStateOf(false) }
-    var videoAspect by remember { mutableFloatStateOf(16f / 9f) }
+    var videoAspect by remember(uri) { mutableFloatStateOf(0f) } // 0=未确认，不按错比例框画面
     var videoWidth by remember { mutableIntStateOf(0) }
     var videoHeight by remember { mutableIntStateOf(0) }
     var videoFps by remember { mutableFloatStateOf(0f) }
@@ -802,7 +802,8 @@ fun PlayerScreen(
             if (timerActive && timerEndMs > 0L) {
                 timerRemainingSec = ((timerEndMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L).toInt()
             }
-            delay(1000)
+            // 前几秒快轮询尽快拿到真实比例，之后恢复每秒
+            delay(if (tick <= 15) 200 else 1000)
         }
     }
 
@@ -941,6 +942,7 @@ fun PlayerScreen(
                                 // 没放大（或缩小）时上限为 0，平移自动回中。
                                 val zoomFactor = kotlin.math.exp(localZoom * kotlin.math.ln(2f))
                                 val containerAspectPx = size.width.toFloat() / size.height.toFloat()
+                                val videoAspect = if (videoAspect > 0f) videoAspect else containerAspectPx
                                 val baseWidthPx: Float
                                 val baseHeightPx: Float
                                 when (aspectMode) {
@@ -1018,8 +1020,9 @@ fun PlayerScreen(
             }
     ) {
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
-        val fittedWidth = if (containerAspect > videoAspect) maxHeight * videoAspect else maxWidth
-        val fittedHeight = if (containerAspect > videoAspect) maxHeight else maxWidth / videoAspect
+        val effectiveAspect = if (videoAspect > 0f) videoAspect else containerAspect
+        val fittedWidth = if (containerAspect > effectiveAspect) maxHeight * effectiveAspect else maxWidth
+        val fittedHeight = if (containerAspect > effectiveAspect) maxHeight else maxWidth / effectiveAspect
         // Round-2 画面比例循环：0=适应（黑边），1=拉伸填满，2=裁剪填满（超出的部分由外层 clipToBounds 裁掉），3=100% 原分辨率（视频像素 1:1，超出的部分裁掉）
         // 注意：BoxWithConstraintsScope 里没有 density，要用 LocalDensity.current
         val localDensity = LocalDensity.current
@@ -1027,13 +1030,13 @@ fun PlayerScreen(
         val nativeHeightDp = if (videoHeight > 0) (videoHeight / localDensity.density).dp else fittedHeight
         val videoBoxWidth = when (aspectMode) {
             1 -> maxWidth
-            2 -> if (containerAspect > videoAspect) maxWidth else maxHeight * videoAspect
+            2 -> if (containerAspect > effectiveAspect) maxWidth else maxHeight * effectiveAspect
             3 -> nativeWidthDp
             else -> fittedWidth
         }
         val videoBoxHeight = when (aspectMode) {
             1 -> maxHeight
-            2 -> if (containerAspect > videoAspect) maxWidth / videoAspect else maxHeight
+            2 -> if (containerAspect > effectiveAspect) maxWidth / effectiveAspect else maxHeight
             3 -> nativeHeightDp
             else -> fittedHeight
         }

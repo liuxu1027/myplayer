@@ -151,13 +151,22 @@ class MainActivity : ComponentActivity() {
     var pipAspectRatio by mutableStateOf(android.util.Rational(16, 9))
     var pipPlaying by mutableStateOf(true)
 
+    private val pipAspectHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingPipAspect: Runnable? = null
+
     fun updatePipAspect(ratio: android.util.Rational) {
         val aspect = ratio.numerator.toFloat() / ratio.denominator
         if (!aspect.isFinite() || aspect !in 0.42..2.39) return
-        val width = 1000
-        val height = (width / aspect).toInt().coerceIn(420, 2380)
-        pipAspectRatio = android.util.Rational(width, height)
-        refreshPipParams()
+        // 防抖：连切下一曲时中间比例不改窗，稳定 800ms 后一次到位
+        pendingPipAspect?.let { pipAspectHandler.removeCallbacks(it) }
+        val task = Runnable {
+            val width = 1000
+            val height = (width / aspect).toInt().coerceIn(420, 2380)
+            pipAspectRatio = android.util.Rational(width, height)
+            refreshPipParams()
+        }
+        pendingPipAspect = task
+        pipAspectHandler.postDelayed(task, 800)
     }
 
     // PiP 小窗按钮刷新：播放/暂停图标随状态变；进 PiP、切歌/暂停、画面比例变时都调
