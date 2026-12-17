@@ -163,6 +163,9 @@ class MainActivity : ComponentActivity() {
         val height = (width / aspect).toInt().coerceIn(420, 2380)
         pipAspectRatio = android.util.Rational(width, height)
         refreshPipParams()
+        // LG PiP 不立即应用新比例，延迟重复应用一次模拟手滑刷新
+        pipAspectHandler.postDelayed({ refreshPipParams() }, 300)
+        pipAspectHandler.postDelayed({ refreshPipParams() }, 900)
     }
 
     // PiP 小窗按钮刷新：播放/暂停图标随状态变；进 PiP、切歌/暂停、画面比例变时都调
