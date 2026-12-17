@@ -159,16 +159,10 @@ class MainActivity : ComponentActivity() {
         if (!rawAspect.isFinite() || rawAspect <= 0f) return
         // PiP 系统比例范围 0.42..2.39，超出钳到边界不丢弃
         val aspect = rawAspect.coerceIn(0.42f, 2.39f)
-        // 防抖：连切下一曲时中间比例不改窗，稳定 800ms 后一次到位
-        pendingPipAspect?.let { pipAspectHandler.removeCallbacks(it) }
-        val task = Runnable {
-            val width = 1000
-            val height = (width / aspect).toInt().coerceIn(420, 2380)
-            pipAspectRatio = android.util.Rational(width, height)
-            refreshPipParams()
-        }
-        pendingPipAspect = task
-        pipAspectHandler.postDelayed(task, 800)
+        val width = 1000
+        val height = (width / aspect).toInt().coerceIn(420, 2380)
+        pipAspectRatio = android.util.Rational(width, height)
+        refreshPipParams()
     }
 
     // PiP 小窗按钮刷新：播放/暂停图标随状态变；进 PiP、切歌/暂停、画面比例变时都调

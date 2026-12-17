@@ -125,6 +125,7 @@ fun PlayerScreen(
     var initState by remember { mutableStateOf(0) }
     val ready = initState == 1
     var surfaceReady by remember(uri) { mutableStateOf(false) }
+    var currentSurface by remember(uri) { mutableStateOf<android.view.Surface?>(null) }
     var mediaLoadStarted by remember(uri) { mutableStateOf(false) }
     var fileLoaded by remember(uri) { mutableStateOf(false) }
     var resumeApplied by remember(uri) { mutableStateOf(false) }
@@ -1064,6 +1065,16 @@ fun PlayerScreen(
         val bufferScale = maxOf(1f, minOf(2f, kotlin.math.sqrt(4_000_000f / (baseWidthPx * baseHeightPx).coerceAtLeast(1f))))
         val bufferWidthPx = (baseWidthPx * bufferScale).toInt().coerceAtLeast(1)
         val bufferHeightPx = (baseHeightPx * bufferScale).toInt().coerceAtLeast(1)
+        LaunchedEffect(fileLoaded) {
+            // 文件加载完成重绑 Surface，逼 mpv 按新比例重画（手脑同步）
+            if (fileLoaded) {
+                currentSurface?.let { surf ->
+                    player.setSurface(null)
+                    delay(50)
+                    player.setSurface(surf)
+                }
+            }
+        }
         LaunchedEffect(videoAspect) {
             // 比例变化时逼 mpv 按新比例重绘，不等手指碰画面
             if (videoAspect > 0f) {
@@ -1092,6 +1103,7 @@ fun PlayerScreen(
                             lastWidth = holder.surfaceFrame.width()
                             lastHeight = holder.surfaceFrame.height()
                             if (holder.surface.isValid) {
+                                currentSurface = holder.surface
                                 player.setSurface(holder.surface)
                             }
                         }
@@ -1105,12 +1117,17 @@ fun PlayerScreen(
                             if (width != lastWidth || height != lastHeight) {
                                 lastWidth = width
                                 lastHeight = height
-                                player.setSurface(holder.surface)
+                                currentSurface = holder.surface
+                                // PiP 内尺寸变化不重绑，避免闪黑；全屏/转屏才重绑刷新
+                                if (!((activity as? MainActivity)?.pipMode ?: false)) {
+                                    player.setSurface(holder.surface)
+                                }
                             }
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
                             surfaceReady = false
+                            currentSurface = null
                             lastWidth = 0
                             lastHeight = 0
                             player.setSurface(null)
@@ -1121,7 +1138,7 @@ fun PlayerScreen(
             update = { view ->
                 // 只在基准框变化（切视频/转屏/换比例）时改缓冲尺寸；捏合缩放不改，不闪黑
                 val frame = view.holder.surfaceFrame
-                if (frame.width() != bufferWidthPx || frame.height() != bufferHeightPx) {
+                if (!pipMode && (frame.width() != bufferWidthPx || frame.height() != bufferHeightPx)) {
                     view.holder.setFixedSize(bufferWidthPx, bufferHeightPx)
                 }
             }
