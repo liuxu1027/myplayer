@@ -349,9 +349,9 @@ fun PlayerScreen(
     var timerEndMs by remember { mutableLongStateOf(0L) }
     var timerRemainingSec by remember { mutableIntStateOf(0) }
     // Round-2：倍速按钮显示当前值；画面比例循环（0=适应 1=拉伸 2=裁剪）；更多改内联展开
-    var speedLabel by remember { mutableStateOf(playerPrefs.getString("speed", "1.0") ?: "1.0") }
+    var speedLabel by remember(uri) { mutableStateOf(playerPrefs.getString("speed", "1.0") ?: "1.0") }
     // 长按倍速：倍速弹窗里可选（1.5–8 倍），默认 2 倍；按住加速、松手恢复 speedLabel
-    var longPressSpeed by remember { mutableStateOf(playerPrefs.getString("long-press-speed", "2.0") ?: "2.0") }
+    var longPressSpeed by remember(uri) { mutableStateOf(playerPrefs.getString("long-press-speed", "2.0") ?: "2.0") }
     var longPressBoosting by remember { mutableStateOf(false) }
     // 进度条拖动预览图（YouTube 式）：拖动中抽帧显示小图，松手才真正跳转
     var scrubbing by remember(uri) { mutableStateOf(false) }
@@ -915,6 +915,7 @@ fun PlayerScreen(
                     onLongPress = {
                         if (latestPlaying && !longPressBoosting) {
                             longPressBoosting = true
+                            android.util.Log.i("MyPlayerSpeed", "longPress speedLabel=" + latestSpeedLabel + " longPressSpeed=" + latestLongPressSpeed + " mpvSpeed=" + player.numericProperty("speed"))
                             player.setProperty("speed", latestLongPressSpeed)
                             gestureHint = "${latestLongPressSpeed.removeSuffix(".0")}× 倍速播放"
                         }
