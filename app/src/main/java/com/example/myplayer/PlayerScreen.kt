@@ -770,7 +770,7 @@ fun PlayerScreen(
             // aspect 决定画面尺寸与 PiP 比例，必须每轮读（变化时才回调出去）；
             // 其余数值属性只在信息面板打开时读
             val aspect = player.videoAspect()
-            if (aspect.isFinite() && aspect in 0.42..2.39) {
+            if (aspect.isFinite() && aspect in 0.3..3.0) {
                 videoAspect = aspect.toFloat()
                 if (aspect.toFloat() != lastReportedAspect) {
                     lastReportedAspect = aspect.toFloat()
@@ -1063,6 +1063,13 @@ fun PlayerScreen(
         val bufferScale = maxOf(1f, minOf(2f, kotlin.math.sqrt(4_000_000f / (baseWidthPx * baseHeightPx).coerceAtLeast(1f))))
         val bufferWidthPx = (baseWidthPx * bufferScale).toInt().coerceAtLeast(1)
         val bufferHeightPx = (baseHeightPx * bufferScale).toInt().coerceAtLeast(1)
+        LaunchedEffect(videoAspect) {
+            // 比例变化时逼 mpv 按新比例重绘，不等手指碰画面
+            if (videoAspect > 0f) {
+                player.setProperty("keepaspect", "no")
+                player.setProperty("keepaspect", "yes")
+            }
+        }
         LaunchedEffect(mpvZoom, mpvPanX, mpvPanY) {
             player.setProperty("video-zoom", mpvZoom.toString())
             player.setProperty("video-pan-x", mpvPanX.toString())

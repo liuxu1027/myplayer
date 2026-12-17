@@ -155,8 +155,10 @@ class MainActivity : ComponentActivity() {
     private var pendingPipAspect: Runnable? = null
 
     fun updatePipAspect(ratio: android.util.Rational) {
-        val aspect = ratio.numerator.toFloat() / ratio.denominator
-        if (!aspect.isFinite() || aspect !in 0.42..2.39) return
+        val rawAspect = ratio.numerator.toFloat() / ratio.denominator
+        if (!rawAspect.isFinite() || rawAspect <= 0f) return
+        // PiP 系统比例范围 0.42..2.39，超出钳到边界不丢弃
+        val aspect = rawAspect.coerceIn(0.42f, 2.39f)
         // 防抖：连切下一曲时中间比例不改窗，稳定 800ms 后一次到位
         pendingPipAspect?.let { pipAspectHandler.removeCallbacks(it) }
         val task = Runnable {
