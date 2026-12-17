@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -19,8 +20,16 @@ fun pipActionIntent(context: Context, action: String): PendingIntent {
 }
 
 @RequiresApi(26)
-fun buildPipParams(context: Context, aspectRatio: Rational, playing: Boolean): PictureInPictureParams {
+fun buildPipParams(
+    context: Context,
+    aspectRatio: Rational,
+    playing: Boolean,
+    sourceRectHint: Rect? = null
+): PictureInPictureParams {
     val builder = PictureInPictureParams.Builder().setAspectRatio(aspectRatio)
+    if (sourceRectHint != null && !sourceRectHint.isEmpty) {
+        builder.setSourceRectHint(sourceRectHint)
+    }
     if (Build.VERSION.SDK_INT >= 26) {
         val actions = listOf(
             RemoteAction(

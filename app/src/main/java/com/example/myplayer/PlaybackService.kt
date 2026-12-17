@@ -55,6 +55,7 @@ class PlaybackService : Service() {
         const val ACTION_NEXT = "com.example.myplayer.action.NEXT"
         const val NOTIFICATION_ID = 1001
         const val CHANNEL_ID = "playback"
+        @Volatile
         var isRunning = false
     }
 
@@ -90,14 +91,20 @@ class PlaybackService : Service() {
                 PlaybackControl.onPrev?.invoke()
                 updateNotification()
             }
-            else -> updateNotification()
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
-        runCatching { stopForeground(true) }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
         runCatching { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID) }
         super.onDestroy()
     }

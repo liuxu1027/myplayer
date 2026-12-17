@@ -1084,7 +1084,7 @@ fun PlayerScreen(
             player.setProperty("video-pan-x", mpvPanX.toString())
             player.setProperty("video-pan-y", mpvPanY.toString())
         }
-        key(uri) { AndroidView(
+        AndroidView(
             // 必须用 requiredSize：size 会被父容器约束卡住，框长不过屏幕，
             // 竖屏时宽度卡死、mpv 又在框内留黑边，等于没放大。超出部分由外层 clipToBounds 裁掉。
             modifier = Modifier.requiredSize(effectiveBoxWidth, effectiveBoxHeight).align(Alignment.Center)
@@ -1136,11 +1136,17 @@ fun PlayerScreen(
             update = { view ->
                 // 只在基准框变化（切视频/转屏/换比例）时改缓冲尺寸；捏合缩放不改，不闪黑
                 val frame = view.holder.surfaceFrame
-                if (!pipMode && (frame.width() != bufferWidthPx || frame.height() != bufferHeightPx)) {
-                    view.holder.setFixedSize(bufferWidthPx, bufferHeightPx)
+                if (!pipMode) {
+                    if (frame.width() != bufferWidthPx || frame.height() != bufferHeightPx) {
+                        view.holder.setFixedSize(bufferWidthPx, bufferHeightPx)
+                    }
+                    val rect = android.graphics.Rect()
+                    if (view.getGlobalVisibleRect(rect) && !rect.isEmpty) {
+                        (activity as? MainActivity)?.pipSourceRectHint = rect
+                    }
                 }
             }
-        ) }
+        )
 
         if (gestureHint.isNotBlank()) {
             Column(
@@ -1426,7 +1432,13 @@ fun PlayerScreen(
                         }
                         gestureHint = "画面比例：${listOf("适应", "拉伸", "裁剪", "100%")[aspectMode]}"
                     }
-                    FloatingPlayerButton("▣", "画中画") { if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build()) } }
+                    FloatingPlayerButton("▣", "画中画") {
+                        if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { act ->
+                            val builder = android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio)
+                            act.pipSourceRectHint?.takeIf { !it.isEmpty }?.let { builder.setSourceRectHint(it) }
+                            act.enterPictureInPictureMode(builder.build())
+                        }
+                    }
                 }
 
                 Text("‹", color = Color.White, fontSize = 31.sp,
