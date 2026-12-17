@@ -1,10 +1,6 @@
 package com.example.myplayer
 
 import android.view.SurfaceHolder
-import android.view.WindowManager
-import android.content.BroadcastReceiver
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -92,33 +88,10 @@ fun PlayerScreen(
     val activity = context as? android.app.Activity
     val view = LocalView.current
     val pipMode = (activity as? MainActivity)?.pipMode ?: false
-    val displayName = remember(uri) { var n = uri.substringAfterLast('/').substringBefore('?'); runCatching { context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n } }; n.removeSuffix(".myhide").ifBlank { "媒体播放" } }
+    val displayName = remember(uri) { resolvePlayerDisplayName(context, uri) }
     BackHandler(enabled = true) { onBack() }
 
-    // Immersive playback: hide both status and navigation bars, then restore
-    // the previous system UI state when leaving the player.
-    DisposableEffect(activity, view) {
-        val window = activity?.window
-        val decor = window?.decorView
-        val oldVisibility = decor?.systemUiVisibility ?: 0
-        if (decor != null) {
-            @Suppress("DEPRECATION")
-            decor.systemUiVisibility = (android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
-                or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-        }
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            if (decor != null) {
-                @Suppress("DEPRECATION")
-                decor.systemUiVisibility = oldVisibility
-            }
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
+    PlayerImmersiveModeEffect(activity = activity, view = view)
 
     // libmpv 初始化三态：0=初始化中 1=成功 2=失败（初始化中不显示失败文案）
     var initState by remember { mutableStateOf(0) }
@@ -149,83 +122,83 @@ fun PlayerScreen(
     val mediaMime = remember(uri) { runCatching { context.contentResolver.getType(android.net.Uri.parse(uri)) }.getOrNull().orEmpty() }
     var activeTool by remember { mutableStateOf<String?>(null) }
     var subtitleSettingsVisible by remember { mutableStateOf(false) }
-    val playerPrefs = remember { context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE) }
-    var subtitleScale by remember { mutableFloatStateOf(playerPrefs.getString("sub-scale", "1.0")?.toFloatOrNull() ?: 1f) }
-    var subtitleDelay by remember { mutableFloatStateOf(playerPrefs.getString("sub-delay", "0")?.toFloatOrNull() ?: 0f) }
-    var subtitlePosition by remember { mutableFloatStateOf(playerPrefs.getString("sub-pos", "100")?.toFloatOrNull() ?: 100f) }
-    var subtitleBorder by remember { mutableFloatStateOf(playerPrefs.getString("sub-border-size", "2.0")?.toFloatOrNull() ?: 2f) }
-    var subtitleBold by remember { mutableStateOf(playerPrefs.getString("sub-bold", "no") == "yes") }
-    var subtitleColor by remember { mutableStateOf(playerPrefs.getString("sub-color", "#FFFFFF") ?: "#FFFFFF") }
+    val playerPrefs = remember { context.getSharedPreferences(PreferenceFiles.PLAYER_SETTINGS, android.content.Context.MODE_PRIVATE) }
+    var subtitleScale by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_SCALE, "1.0")?.toFloatOrNull() ?: 1f) }
+    var subtitleDelay by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_DELAY, "0")?.toFloatOrNull() ?: 0f) }
+    var subtitlePosition by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_POS, "100")?.toFloatOrNull() ?: 100f) }
+    var subtitleBorder by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_BORDER_SIZE, "2.0")?.toFloatOrNull() ?: 2f) }
+    var subtitleBold by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_BOLD, "no") == "yes") }
+    var subtitleColor by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_COLOR, "#FFFFFF") ?: "#FFFFFF") }
     // 画面设置：持久化偏好（player_settings），初始化时统一刷进 mpv；滑块拖动即实时生效
     var pictureSettingsVisible by remember { mutableStateOf(false) }
-    var picBrightness by remember { mutableFloatStateOf(playerPrefs.getString("brightness", "0")?.toFloatOrNull() ?: 0f) }
-    var picContrast by remember { mutableFloatStateOf(playerPrefs.getString("contrast", "0")?.toFloatOrNull() ?: 0f) }
-    var picSaturation by remember { mutableFloatStateOf(playerPrefs.getString("saturation", "0")?.toFloatOrNull() ?: 0f) }
-    var picGamma by remember { mutableFloatStateOf(playerPrefs.getString("gamma", "0")?.toFloatOrNull() ?: 0f) }
-    var picHue by remember { mutableFloatStateOf(playerPrefs.getString("hue", "0")?.toFloatOrNull() ?: 0f) }
-    var picPanscan by remember { mutableFloatStateOf(playerPrefs.getString("panscan", "0")?.toFloatOrNull() ?: 0f) }
-    var videoRotate by remember { mutableIntStateOf(playerPrefs.getString("video-rotate", "0")?.toIntOrNull() ?: 0) }
-    var deinterlaceOn by remember { mutableStateOf(playerPrefs.getString("deinterlace", "no") == "yes") }
-    var debandOn by remember { mutableStateOf(playerPrefs.getString("deband", "no") == "yes") }
-    var sharpness by remember { mutableFloatStateOf(playerPrefs.getString("sharpness", "0")?.toFloatOrNull() ?: 0f) }
+    var picBrightness by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.BRIGHTNESS, "0")?.toFloatOrNull() ?: 0f) }
+    var picContrast by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.CONTRAST, "0")?.toFloatOrNull() ?: 0f) }
+    var picSaturation by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SATURATION, "0")?.toFloatOrNull() ?: 0f) }
+    var picGamma by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.GAMMA, "0")?.toFloatOrNull() ?: 0f) }
+    var picHue by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.HUE, "0")?.toFloatOrNull() ?: 0f) }
+    var picPanscan by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.PANSCAN, "0")?.toFloatOrNull() ?: 0f) }
+    var videoRotate by remember { mutableIntStateOf(playerPrefs.getString(PreferenceKeys.VIDEO_ROTATE, "0")?.toIntOrNull() ?: 0) }
+    var deinterlaceOn by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.DEINTERLACE, "no") == "yes") }
+    var debandOn by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.DEBAND, "no") == "yes") }
+    var sharpness by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SHARPNESS, "0")?.toFloatOrNull() ?: 0f) }
     // 高级画面：HDR / 缩放 / 平滑运动 / 降噪 / 色彩管理 / 裁剪 / 截屏（player_settings 持久化，初始化时统一刷进 mpv）
     var advancedVideoMode by remember { mutableStateOf(false) }
-    var advToneMapping by remember { mutableStateOf(playerPrefs.getString("tone-mapping", "auto") ?: "auto") }
-    var advGamutMapping by remember { mutableStateOf(playerPrefs.getString("gamut-mapping", "auto") ?: "auto") }
-    var advTargetPeak by remember { mutableStateOf(playerPrefs.getString("target-peak", "auto") ?: "auto") }
-    var advHdrComputePeak by remember { mutableStateOf(playerPrefs.getString("hdr-compute-peak", "no") == "yes") }
-    var advScale by remember { mutableStateOf(playerPrefs.getString("scale", "bilinear") ?: "bilinear") }
-    var advDscale by remember { mutableStateOf(playerPrefs.getString("dscale", "bilinear") ?: "bilinear") }
-    var advCscale by remember { mutableStateOf(playerPrefs.getString("cscale", "bilinear") ?: "bilinear") }
-    var advSigmoidUp by remember { mutableStateOf(playerPrefs.getString("sigmoid-upscaling", "no") == "yes") }
-    var advLinearUp by remember { mutableStateOf(playerPrefs.getString("linear-upscaling", "no") == "yes") }
-    var advLinearDown by remember { mutableStateOf(playerPrefs.getString("linear-downscaling", "no") == "yes") }
-    var advCorrectDown by remember { mutableStateOf(playerPrefs.getString("correct-downscaling", "no") == "yes") }
-    var advInterpolation by remember { mutableStateOf(playerPrefs.getString("interpolation", "no") == "yes") }
-    var advVideoSync by remember { mutableStateOf(playerPrefs.getString("video-sync", "audio") ?: "audio") }
-    var advTscale by remember { mutableStateOf(playerPrefs.getString("tscale", "oversample") ?: "oversample") }
-    var hqdn3dOn by remember { mutableStateOf(playerPrefs.getString("hqdn3d", "no") == "yes") }
-    var hqdn3dSpatial by remember { mutableFloatStateOf(playerPrefs.getString("hqdn3d-spatial", "4")?.toFloatOrNull() ?: 4f) }
-    var hqdn3dTemporal by remember { mutableFloatStateOf(playerPrefs.getString("hqdn3d-temporal", "6")?.toFloatOrNull() ?: 6f) }
-    var gradfunOn by remember { mutableStateOf(playerPrefs.getString("gradfun", "no") == "yes") }
-    var gradfunStrength by remember { mutableFloatStateOf(playerPrefs.getString("gradfun-strength", "1.2")?.toFloatOrNull() ?: 1.2f) }
-    var advOutputLevels by remember { mutableStateOf(playerPrefs.getString("video-output-levels", "auto") ?: "auto") }
-    var advDitherDepth by remember { mutableStateOf(playerPrefs.getString("dither-depth", "auto") ?: "auto") }
-    var advTargetPrim by remember { mutableStateOf(playerPrefs.getString("target-prim", "auto") ?: "auto") }
-    var advTargetTrc by remember { mutableStateOf(playerPrefs.getString("target-trc", "auto") ?: "auto") }
-    var advIccAuto by remember { mutableStateOf(playerPrefs.getString("icc-profile-auto", "no") == "yes") }
-    var advIccPath by remember { mutableStateOf(playerPrefs.getString("icc-profile", "") ?: "") }
-    var cropLeft by remember { mutableFloatStateOf(playerPrefs.getString("crop-l", "0")?.toFloatOrNull() ?: 0f) }
-    var cropRight by remember { mutableFloatStateOf(playerPrefs.getString("crop-r", "0")?.toFloatOrNull() ?: 0f) }
-    var cropTop by remember { mutableFloatStateOf(playerPrefs.getString("crop-t", "0")?.toFloatOrNull() ?: 0f) }
-    var cropBottom by remember { mutableFloatStateOf(playerPrefs.getString("crop-b", "0")?.toFloatOrNull() ?: 0f) }
-    var shotFormat by remember { mutableStateOf(playerPrefs.getString("screenshot-format", "png") ?: "png") }
-    var shotJpegQuality by remember { mutableFloatStateOf(playerPrefs.getString("screenshot-jpeg-quality", "90")?.toFloatOrNull() ?: 90f) }
-    var shotPngCompression by remember { mutableFloatStateOf(playerPrefs.getString("screenshot-png-compression", "7")?.toFloatOrNull() ?: 7f) }
-    var shotTemplate by remember { mutableStateOf(playerPrefs.getString("screenshot-template", "") ?: "") }
+    var advToneMapping by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.TONE_MAPPING, "auto") ?: "auto") }
+    var advGamutMapping by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.GAMUT_MAPPING, "auto") ?: "auto") }
+    var advTargetPeak by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.TARGET_PEAK, "auto") ?: "auto") }
+    var advHdrComputePeak by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.HDR_COMPUTE_PEAK, "no") == "yes") }
+    var advScale by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SCALE, "bilinear") ?: "bilinear") }
+    var advDscale by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.DSCALE, "bilinear") ?: "bilinear") }
+    var advCscale by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.CSCALE, "bilinear") ?: "bilinear") }
+    var advSigmoidUp by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SIGMOID_UPSCALING, "no") == "yes") }
+    var advLinearUp by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.LINEAR_UPSCALING, "no") == "yes") }
+    var advLinearDown by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.LINEAR_DOWNSCALING, "no") == "yes") }
+    var advCorrectDown by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.CORRECT_DOWNSCALING, "no") == "yes") }
+    var advInterpolation by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.INTERPOLATION, "no") == "yes") }
+    var advVideoSync by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.VIDEO_SYNC, "audio") ?: "audio") }
+    var advTscale by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.TSCALE, "oversample") ?: "oversample") }
+    var hqdn3dOn by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.HQDN3D, "no") == "yes") }
+    var hqdn3dSpatial by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.HQDN3D_SPATIAL, "4")?.toFloatOrNull() ?: 4f) }
+    var hqdn3dTemporal by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.HQDN3D_TEMPORAL, "6")?.toFloatOrNull() ?: 6f) }
+    var gradfunOn by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.GRADFUN, "no") == "yes") }
+    var gradfunStrength by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.GRADFUN_STRENGTH, "1.2")?.toFloatOrNull() ?: 1.2f) }
+    var advOutputLevels by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.VIDEO_OUTPUT_LEVELS, "auto") ?: "auto") }
+    var advDitherDepth by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.DITHER_DEPTH, "auto") ?: "auto") }
+    var advTargetPrim by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.TARGET_PRIM, "auto") ?: "auto") }
+    var advTargetTrc by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.TARGET_TRC, "auto") ?: "auto") }
+    var advIccAuto by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.ICC_PROFILE_AUTO, "no") == "yes") }
+    var advIccPath by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.ICC_PROFILE, "") ?: "") }
+    var cropLeft by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.CROP_L, "0")?.toFloatOrNull() ?: 0f) }
+    var cropRight by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.CROP_R, "0")?.toFloatOrNull() ?: 0f) }
+    var cropTop by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.CROP_T, "0")?.toFloatOrNull() ?: 0f) }
+    var cropBottom by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.CROP_B, "0")?.toFloatOrNull() ?: 0f) }
+    var shotFormat by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SCREENSHOT_FORMAT, "png") ?: "png") }
+    var shotJpegQuality by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SCREENSHOT_JPEG_QUALITY, "90")?.toFloatOrNull() ?: 90f) }
+    var shotPngCompression by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SCREENSHOT_PNG_COMPRESSION, "7")?.toFloatOrNull() ?: 7f) }
+    var shotTemplate by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SCREENSHOT_TEMPLATE, "") ?: "") }
     // 字幕更多样式：字体 / 阴影 / 背景 / 描边颜色 / 边距 / 对齐 / 模糊 / 间距 / ASS 覆盖 / 第二字幕
-    var subFont by remember { mutableStateOf(playerPrefs.getString("sub-font", "") ?: "") }
-    var subShadowOffset by remember { mutableFloatStateOf(playerPrefs.getString("sub-shadow-offset", "0")?.toFloatOrNull() ?: 0f) }
-    var subShadowColor by remember { mutableStateOf(playerPrefs.getString("sub-shadow-color", "#000000") ?: "#000000") }
-    var subBackColor by remember { mutableStateOf(playerPrefs.getString("sub-back-color", "#00000000") ?: "#00000000") }
-    var subBorderColor by remember { mutableStateOf(playerPrefs.getString("sub-border-color", "#000000") ?: "#000000") }
-    var subMarginX by remember { mutableFloatStateOf(playerPrefs.getString("sub-margin-x", "25")?.toFloatOrNull() ?: 25f) }
-    var subMarginY by remember { mutableFloatStateOf(playerPrefs.getString("sub-margin-y", "22")?.toFloatOrNull() ?: 22f) }
-    var subAlignX by remember { mutableStateOf(playerPrefs.getString("sub-align-x", "center") ?: "center") }
-    var subAlignY by remember { mutableStateOf(playerPrefs.getString("sub-align-y", "bottom") ?: "bottom") }
-    var subJustify by remember { mutableStateOf(playerPrefs.getString("sub-justify", "auto") ?: "auto") }
-    var subBlur by remember { mutableFloatStateOf(playerPrefs.getString("sub-blur", "0")?.toFloatOrNull() ?: 0f) }
-    var subSpacing by remember { mutableFloatStateOf(playerPrefs.getString("sub-spacing", "0")?.toFloatOrNull() ?: 0f) }
-    var assStyleOverride by remember { mutableStateOf(playerPrefs.getString("ass-style-override", "no") == "yes") }
-    var secondarySid by remember { mutableStateOf(playerPrefs.getString("secondary-sid", "no") ?: "no") }
+    var subFont by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_FONT, "") ?: "") }
+    var subShadowOffset by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_SHADOW_OFFSET, "0")?.toFloatOrNull() ?: 0f) }
+    var subShadowColor by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_SHADOW_COLOR, "#000000") ?: "#000000") }
+    var subBackColor by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_BACK_COLOR, "#00000000") ?: "#00000000") }
+    var subBorderColor by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_BORDER_COLOR, "#000000") ?: "#000000") }
+    var subMarginX by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_MARGIN_X, "25")?.toFloatOrNull() ?: 25f) }
+    var subMarginY by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_MARGIN_Y, "22")?.toFloatOrNull() ?: 22f) }
+    var subAlignX by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_ALIGN_X, "center") ?: "center") }
+    var subAlignY by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_ALIGN_Y, "bottom") ?: "bottom") }
+    var subJustify by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SUB_JUSTIFY, "auto") ?: "auto") }
+    var subBlur by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_BLUR, "0")?.toFloatOrNull() ?: 0f) }
+    var subSpacing by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.SUB_SPACING, "0")?.toFloatOrNull() ?: 0f) }
+    var assStyleOverride by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.ASS_STYLE_OVERRIDE, "no") == "yes") }
+    var secondarySid by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SECONDARY_SID, "no") ?: "no") }
     // 声音设置：同上持久化；音效走 af 滤镜链
-    var volumeBoost by remember { mutableFloatStateOf(playerPrefs.getString("volume-boost", "100")?.toFloatOrNull() ?: 100f) }
-    var audioDelay by remember { mutableFloatStateOf(playerPrefs.getString("audio-delay", "0")?.toFloatOrNull() ?: 0f) }
-    var dynaudnormOn by remember { mutableStateOf(playerPrefs.getString("dynaudnorm", "no") == "yes") }
-    var extrastereoOn by remember { mutableStateOf(playerPrefs.getString("extrastereo", "no") == "yes") }
-    var earwaxOn by remember { mutableStateOf(playerPrefs.getString("earwax", "no") == "yes") }
-    var bassGain by remember { mutableFloatStateOf(playerPrefs.getString("bass-gain", "0")?.toFloatOrNull() ?: 0f) }
-    var trebleGain by remember { mutableFloatStateOf(playerPrefs.getString("treble-gain", "0")?.toFloatOrNull() ?: 0f) }
+    var volumeBoost by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.VOLUME_BOOST, "100")?.toFloatOrNull() ?: 100f) }
+    var audioDelay by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.AUDIO_DELAY, "0")?.toFloatOrNull() ?: 0f) }
+    var dynaudnormOn by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.DYNAUDNORM, "no") == "yes") }
+    var extrastereoOn by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.EXTRASTEREO, "no") == "yes") }
+    var earwaxOn by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.EARWAX, "no") == "yes") }
+    var bassGain by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.BASS_GAIN, "0")?.toFloatOrNull() ?: 0f) }
+    var trebleGain by remember { mutableFloatStateOf(playerPrefs.getString(PreferenceKeys.TREBLE_GAIN, "0")?.toFloatOrNull() ?: 0f) }
     val scope = rememberCoroutineScope()
     var gestureHint by remember { mutableStateOf("") }
     // 切歌后清掉：外挂字幕名只属于当前视频
@@ -282,7 +255,7 @@ fun PlayerScreen(
             }
             if (ok != null) {
                 advIccPath = ok
-                playerPrefs.edit().putString("icc-profile", ok).apply()
+                playerPrefs.edit().putString(PreferenceKeys.ICC_PROFILE, ok).apply()
                 player.setProperty("icc-profile", ok)
                 gestureHint = "已应用 ICC 文件"
             } else {
@@ -319,9 +292,9 @@ fun PlayerScreen(
     var timerEndMs by remember { mutableLongStateOf(0L) }
     var timerRemainingSec by remember { mutableIntStateOf(0) }
     // Round-2：倍速按钮显示当前值；画面比例循环（0=适应 1=拉伸 2=裁剪）；更多改内联展开
-    var speedLabel by remember { mutableStateOf(playerPrefs.getString("speed", "1.0") ?: "1.0") }
+    var speedLabel by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.SPEED, "1.0") ?: "1.0") }
     // 长按倍速：倍速弹窗里可选（1.5–8 倍），默认 2 倍；按住加速、松手恢复 speedLabel
-    var longPressSpeed by remember { mutableStateOf(playerPrefs.getString("long-press-speed", "2.0") ?: "2.0") }
+    var longPressSpeed by remember { mutableStateOf(playerPrefs.getString(PreferenceKeys.LONG_PRESS_SPEED, "2.0") ?: "2.0") }
     var longPressBoosting by remember { mutableStateOf(false) }
     // 进度条拖动预览图（YouTube 式）：拖动中抽帧显示小图，松手才真正跳转
     var scrubbing by remember(uri) { mutableStateOf(false) }
@@ -342,37 +315,40 @@ fun PlayerScreen(
     var backgroundAudio by remember(uri) { mutableStateOf(false) }
     var flipH by remember(uri) { mutableStateOf(false) }
     var flipV by remember(uri) { mutableStateOf(false) }
-    // 视频滤镜链：裁剪 + 降噪 + 翻转 + 锐化拼在同一条 vf 里（vf 是一整条，单独写会互相覆盖；切歌时 remember(uri) 的翻转自动归零，其余是持久偏好）
+    // Filter-chain construction is pure Kotlin and covered by unit tests; this layer only applies it to mpv.
     val applyVideoFilters = {
-        val parts = mutableListOf<String>()
-        // 裁剪：按百分比算像素（video-params 实时读，初始化时读不到就跳过）
-        val vw = player.numericProperty("video-params/w")
-        val vh = player.numericProperty("video-params/h")
-        if (vw > 0 && vh > 0 && (cropLeft > 0f || cropRight > 0f || cropTop > 0f || cropBottom > 0f)) {
-            val cw = (vw * (100f - cropLeft - cropRight) / 100f).toInt()
-            val ch = (vh * (100f - cropTop - cropBottom) / 100f).toInt()
-            val cx = (vw * cropLeft / 100f).toInt()
-            val cy = (vh * cropTop / 100f).toInt()
-            if (cw > 0 && ch > 0) parts += "crop=$cw:$ch:$cx:$cy"
-        }
-        if (hqdn3dOn) parts += "hqdn3d=${String.format(java.util.Locale.US, "%.1f", hqdn3dSpatial)}:${String.format(java.util.Locale.US, "%.1f", hqdn3dSpatial * 0.75f)}:${String.format(java.util.Locale.US, "%.1f", hqdn3dTemporal)}:${String.format(java.util.Locale.US, "%.1f", hqdn3dTemporal * 0.75f)}"
-        if (gradfunOn) parts += "gradfun=${String.format(java.util.Locale.US, "%.2f", gradfunStrength)}:16"
-        if (flipH) parts += "hflip"
-        if (flipV) parts += "vflip"
-        if (sharpness > 0f) parts += "unsharp=5:5:${String.format(java.util.Locale.US, "%.2f", sharpness)}"
-        player.setProperty("vf", parts.joinToString(","))
+        val chain = buildVideoFilterChain(
+            VideoFilterSettings(
+                cropLeft = cropLeft,
+                cropRight = cropRight,
+                cropTop = cropTop,
+                cropBottom = cropBottom,
+                hqdn3dOn = hqdn3dOn,
+                hqdn3dSpatial = hqdn3dSpatial,
+                hqdn3dTemporal = hqdn3dTemporal,
+                gradfunOn = gradfunOn,
+                gradfunStrength = gradfunStrength,
+                flipH = flipH,
+                flipV = flipV,
+                sharpness = sharpness
+            ),
+            videoWidth = player.numericProperty("video-params/w"),
+            videoHeight = player.numericProperty("video-params/h")
+        )
+        player.setProperty("vf", chain)
     }
-    // 音频滤镜链：动态均衡 / 立体声扩展 / 耳机串音 / 低音高音拼在同一条 af 里
     val applyAudioFilters = {
-        val parts = mutableListOf<String>()
-        if (dynaudnormOn) parts += "dynaudnorm"
-        if (extrastereoOn) parts += "extrastereo"
-        if (earwaxOn) parts += "earwax"
-        if (bassGain != 0f) parts += "equalizer=f=100:width_type=o:width=2:g=${String.format(java.util.Locale.US, "%.1f", bassGain)}"
-        if (trebleGain != 0f) parts += "equalizer=f=10000:width_type=o:width=2:g=${String.format(java.util.Locale.US, "%.1f", trebleGain)}"
-        player.setProperty("af", parts.joinToString(","))
+        val chain = buildAudioFilterChain(
+            AudioFilterSettings(
+                dynaudnormOn = dynaudnormOn,
+                extrastereoOn = extrastereoOn,
+                earwaxOn = earwaxOn,
+                bassGain = bassGain,
+                trebleGain = trebleGain
+            )
+        )
+        player.setProperty("af", chain)
     }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
     // 预览抽帧：进度条拖动与横滑快进共用。拖动中每 150ms 抽一帧跟手指走（允许慢一截），不等停顿
     LaunchedEffect(scrubbing, seekPreview >= 0f) {
@@ -415,42 +391,21 @@ fun PlayerScreen(
             gestureHintDurationMs = 850L
         }
     }
-    // Round-2 截屏：mpv 先存到应用私有目录（一定能写），再复制进系统相册 Pictures/Screenshots，提示完整路径
-    // 格式/命名按高级画面里的截屏设置来：扩展名跟格式走，命名模板 %f=视频名 %w=宽 %h=高 %t=时间戳
+    // 截屏的文件写入与 MediaStore 发布交由独立逻辑层处理。
     val takeScreenshot = {
         scope.launch {
             gestureHint = "正在保存截屏…"
             val vw = player.numericProperty("video-params/w").toInt().coerceAtLeast(0)
             val vh = player.numericProperty("video-params/h").toInt().coerceAtLeast(0)
-            val ext = when (shotFormat) { "jpg" -> "jpg"; "webp" -> "webp"; else -> "png" }
-            val mime = when (shotFormat) { "jpg" -> "image/jpeg"; "webp" -> "image/webp"; else -> "image/png" }
-            val saved = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dir = java.io.File(context.filesDir, "screenshots").apply { if (!exists()) mkdirs() }
-                    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-                    val stage = java.io.File(dir, "${expandShotTemplate(shotTemplate, videoBaseName, vw, vh, stamp)}.$ext")
-                    if (!player.screenshotToFile(stage.absolutePath)) return@runCatching "截屏失败：mpv 未能保存画面"
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, stage.name)
-                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
-                        if (android.os.Build.VERSION.SDK_INT >= 29) {
-                            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Screenshots")
-                            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-                        }
-                    }
-                    val collection = if (android.os.Build.VERSION.SDK_INT >= 29) android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                        else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                    val dest = context.contentResolver.insert(collection, values)
-                        ?: return@runCatching "截屏失败：无法创建相册文件"
-                    context.contentResolver.openOutputStream(dest)?.use { out -> stage.inputStream().use { it.copyTo(out) } }
-                        ?: return@runCatching "截屏失败：无法写入相册"
-                    if (android.os.Build.VERSION.SDK_INT >= 29) {
-                        context.contentResolver.update(dest, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                    }
-                    stage.delete()
-                    "已保存到 Pictures/Screenshots/${stage.name}"
-                }.getOrElse { "截屏失败：${it.localizedMessage ?: it.javaClass.simpleName}" }
-            }
+            val saved = savePlayerScreenshot(
+                context = context,
+                player = player,
+                format = shotFormat,
+                template = shotTemplate,
+                videoBaseName = videoBaseName,
+                width = vw,
+                height = vh
+            )
             gestureHintDurationMs = 4000L
             gestureHint = saved
         }
@@ -485,24 +440,9 @@ fun PlayerScreen(
             gestureHint = "播放已结束"
         }
     }
-    // 播放历史只在暂停/切歌/退出时写一次，不再每秒重建 JSON 写盘；
-    // updated 字段用于按更新时间排序（最新在前），不再是摆设
+    // 保持原有保存时机，只把持久化细节移出播放器界面。
     val saveHistory = {
-        val p = latestPosition
-        val d = latestDuration
-        if (p > 0f) {
-            val prefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-            prefs.edit().putString("uri", uri).putString("name", displayName)
-                .putFloat("position", p).putFloat("duration", d).apply()
-            val oldHistory = runCatching { org.json.JSONArray(prefs.getString("items", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
-            val rest = (0 until oldHistory.length()).mapNotNull { oldHistory.optJSONObject(it) }
-                .filter { it.optString("uri") != uri }
-                .sortedByDescending { it.optLong("updated", 0L) }
-            val newHistory = org.json.JSONArray()
-                .put(org.json.JSONObject().put("uri", uri).put("name", displayName).put("position", p).put("duration", d).put("updated", System.currentTimeMillis()))
-            rest.take(29).forEach { newHistory.put(it) }
-            prefs.edit().putString("items", newHistory.toString()).apply()
-        }
+        savePlaybackHistory(context, uri, displayName, latestPosition, latestDuration)
     }
 
     LaunchedEffect(playing) {
@@ -519,9 +459,9 @@ fun PlayerScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            val prefs = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
-            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("notification_permission_asked", false)) {
-                prefs.edit().putBoolean("notification_permission_asked", true).apply()
+            val prefs = context.getSharedPreferences(PreferenceFiles.PLAYER_SETTINGS, android.content.Context.MODE_PRIVATE)
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED && !prefs.getBoolean(PreferenceKeys.NOTIFICATION_PERMISSION_ASKED, false)) {
+                prefs.edit().putBoolean(PreferenceKeys.NOTIFICATION_PERMISSION_ASKED, true).apply()
                 notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
         }
@@ -530,55 +470,15 @@ fun PlayerScreen(
         mutableFloatStateOf(runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f).coerceIn(0.02f, 1f))
     }
 
-    // 锁屏时：后台播放开着就不暂停（前台服务保活继续播）；关着才暂停，解锁后恢复。
-    DisposableEffect(player, context) {
-        var resumeAfterUnlock = false
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> {
-                        resumeAfterUnlock = latestPlaying && !latestBackgroundAudio
-                        if (resumeAfterUnlock) {
-                            player.setPaused(true)
-                            playing = false
-                        }
-                    }
-                    Intent.ACTION_USER_PRESENT -> {
-                        if (resumeAfterUnlock) {
-                            player.setPaused(false)
-                            playing = true
-                            resumeAfterUnlock = false
-                        }
-                    }
-                }
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_USER_PRESENT)
-        }
-        androidx.core.content.ContextCompat.registerReceiver(
-            context, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
+    PlayerScreenLockEffect(
+        context = context,
+        player = player,
+        isPlaying = latestPlaying,
+        backgroundAudio = latestBackgroundAudio,
+        onPlayingChanged = { playing = it }
+    )
 
-
-    // Brightness set by gestures is player-window-only. PiP returns to system brightness.
-    var wasPip by remember { mutableStateOf(false) }
-    LaunchedEffect(pipMode) {
-        val window = activity?.window ?: return@LaunchedEffect
-        if (pipMode && !wasPip) {
-            val attrs = window.attributes
-            attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            window.attributes = attrs
-        } else if (!pipMode && wasPip) {
-            val attrs = window.attributes
-            attrs.screenBrightness = brightness
-            window.attributes = attrs
-        }
-        wasPip = pipMode
-    }
+    PlayerPipBrightnessEffect(pipMode = pipMode, activity = activity, brightness = brightness)
 
     DisposableEffect(player, uri) {
         initState = if (player.initialize(context)) 1 else 2
@@ -605,78 +505,78 @@ fun PlayerScreen(
             // mpv.conf 编辑器（MainActivity 侧）与播放器共用此文件；不存在时跳过
             val confFile = java.io.File(context.filesDir, "mpv.conf")
             if (confFile.exists()) player.loadConfigFile(confFile.absolutePath)
-            val prefs = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
+            val prefs = context.getSharedPreferences(PreferenceFiles.PLAYER_SETTINGS, android.content.Context.MODE_PRIVATE)
             // MKV/WebM files can contain codecs or profiles that trigger device-specific
             // MediaCodec failures on some Android devices. Use FFmpeg software decoding
             // for these containers; keep the user's selected decoder for other formats.
             val container = displayName.substringAfterLast('.', "").lowercase()
-            val configuredHwdec = prefs.getString("hwdec", "auto-safe") ?: "auto-safe"
+            val configuredHwdec = prefs.getString(PreferenceKeys.HWDEC, "auto-safe") ?: "auto-safe"
             val effectiveHwdec = if (container == "mkv" || container == "webm") "no" else configuredHwdec
             player.setProperty("hwdec", effectiveHwdec)
             player.setProperty("keepaspect", "yes")
-            player.setProperty("brightness", prefs.getString("brightness", "0") ?: "0")
-            player.setProperty("contrast", prefs.getString("contrast", "0") ?: "0")
-            player.setProperty("saturation", prefs.getString("saturation", "0") ?: "0")
-            player.setProperty("gamma", prefs.getString("gamma", "0") ?: "0")
-            player.setProperty("hue", prefs.getString("hue", "0") ?: "0")
-            player.setProperty("panscan", prefs.getString("panscan", "0") ?: "0")
-            player.setProperty("video-rotate", prefs.getString("video-rotate", "0") ?: "0")
-            player.setProperty("deinterlace", prefs.getString("deinterlace", "no") ?: "no")
-            player.setProperty("deband", prefs.getString("deband", "no") ?: "no")
+            player.setProperty("brightness", prefs.getString(PreferenceKeys.BRIGHTNESS, "0") ?: "0")
+            player.setProperty("contrast", prefs.getString(PreferenceKeys.CONTRAST, "0") ?: "0")
+            player.setProperty("saturation", prefs.getString(PreferenceKeys.SATURATION, "0") ?: "0")
+            player.setProperty("gamma", prefs.getString(PreferenceKeys.GAMMA, "0") ?: "0")
+            player.setProperty("hue", prefs.getString(PreferenceKeys.HUE, "0") ?: "0")
+            player.setProperty("panscan", prefs.getString(PreferenceKeys.PANSCAN, "0") ?: "0")
+            player.setProperty("video-rotate", prefs.getString(PreferenceKeys.VIDEO_ROTATE, "0") ?: "0")
+            player.setProperty("deinterlace", prefs.getString(PreferenceKeys.DEINTERLACE, "no") ?: "no")
+            player.setProperty("deband", prefs.getString(PreferenceKeys.DEBAND, "no") ?: "no")
             // 高级画面：HDR / 缩放 / 平滑运动 / 色彩管理 / 截屏（滤镜类的裁剪降噪在 applyVideoFilters 里拼）
-            player.setProperty("tone-mapping", prefs.getString("tone-mapping", "auto") ?: "auto")
-            player.setProperty("target-peak", prefs.getString("target-peak", "auto") ?: "auto")
-            player.setProperty("hdr-compute-peak", prefs.getString("hdr-compute-peak", "no") ?: "no")
-            player.setProperty("scale", prefs.getString("scale", "bilinear") ?: "bilinear")
-            player.setProperty("dscale", prefs.getString("dscale", "bilinear") ?: "bilinear")
-            player.setProperty("cscale", prefs.getString("cscale", "bilinear") ?: "bilinear")
-            player.setProperty("sigmoid-upscaling", prefs.getString("sigmoid-upscaling", "no") ?: "no")
-            player.setProperty("linear-upscaling", prefs.getString("linear-upscaling", "no") ?: "no")
-            player.setProperty("linear-downscaling", prefs.getString("linear-downscaling", "no") ?: "no")
-            player.setProperty("correct-downscaling", prefs.getString("correct-downscaling", "no") ?: "no")
-            player.setProperty("interpolation", prefs.getString("interpolation", "no") ?: "no")
-            player.setProperty("video-sync", prefs.getString("video-sync", "audio") ?: "audio")
-            player.setProperty("tscale", prefs.getString("tscale", "oversample") ?: "oversample")
-            player.setProperty("video-output-levels", prefs.getString("video-output-levels", "auto") ?: "auto")
-            player.setProperty("dither-depth", prefs.getString("dither-depth", "auto") ?: "auto")
-            player.setProperty("target-prim", prefs.getString("target-prim", "auto") ?: "auto")
-            player.setProperty("target-trc", prefs.getString("target-trc", "auto") ?: "auto")
-            player.setProperty("icc-profile-auto", prefs.getString("icc-profile-auto", "no") ?: "no")
-            val iccPath = prefs.getString("icc-profile", "") ?: ""
+            player.setProperty("tone-mapping", prefs.getString(PreferenceKeys.TONE_MAPPING, "auto") ?: "auto")
+            player.setProperty("target-peak", prefs.getString(PreferenceKeys.TARGET_PEAK, "auto") ?: "auto")
+            player.setProperty("hdr-compute-peak", prefs.getString(PreferenceKeys.HDR_COMPUTE_PEAK, "no") ?: "no")
+            player.setProperty("scale", prefs.getString(PreferenceKeys.SCALE, "bilinear") ?: "bilinear")
+            player.setProperty("dscale", prefs.getString(PreferenceKeys.DSCALE, "bilinear") ?: "bilinear")
+            player.setProperty("cscale", prefs.getString(PreferenceKeys.CSCALE, "bilinear") ?: "bilinear")
+            player.setProperty("sigmoid-upscaling", prefs.getString(PreferenceKeys.SIGMOID_UPSCALING, "no") ?: "no")
+            player.setProperty("linear-upscaling", prefs.getString(PreferenceKeys.LINEAR_UPSCALING, "no") ?: "no")
+            player.setProperty("linear-downscaling", prefs.getString(PreferenceKeys.LINEAR_DOWNSCALING, "no") ?: "no")
+            player.setProperty("correct-downscaling", prefs.getString(PreferenceKeys.CORRECT_DOWNSCALING, "no") ?: "no")
+            player.setProperty("interpolation", prefs.getString(PreferenceKeys.INTERPOLATION, "no") ?: "no")
+            player.setProperty("video-sync", prefs.getString(PreferenceKeys.VIDEO_SYNC, "audio") ?: "audio")
+            player.setProperty("tscale", prefs.getString(PreferenceKeys.TSCALE, "oversample") ?: "oversample")
+            player.setProperty("video-output-levels", prefs.getString(PreferenceKeys.VIDEO_OUTPUT_LEVELS, "auto") ?: "auto")
+            player.setProperty("dither-depth", prefs.getString(PreferenceKeys.DITHER_DEPTH, "auto") ?: "auto")
+            player.setProperty("target-prim", prefs.getString(PreferenceKeys.TARGET_PRIM, "auto") ?: "auto")
+            player.setProperty("target-trc", prefs.getString(PreferenceKeys.TARGET_TRC, "auto") ?: "auto")
+            player.setProperty("icc-profile-auto", prefs.getString(PreferenceKeys.ICC_PROFILE_AUTO, "no") ?: "no")
+            val iccPath = prefs.getString(PreferenceKeys.ICC_PROFILE, "") ?: ""
             if (iccPath.isNotBlank() && java.io.File(iccPath).exists()) player.setProperty("icc-profile", iccPath)
-            player.setProperty("screenshot-format", prefs.getString("screenshot-format", "png") ?: "png")
-            player.setProperty("screenshot-jpeg-quality", prefs.getString("screenshot-jpeg-quality", "90") ?: "90")
-            player.setProperty("screenshot-png-compression", prefs.getString("screenshot-png-compression", "7") ?: "7")
+            player.setProperty("screenshot-format", prefs.getString(PreferenceKeys.SCREENSHOT_FORMAT, "png") ?: "png")
+            player.setProperty("screenshot-jpeg-quality", prefs.getString(PreferenceKeys.SCREENSHOT_JPEG_QUALITY, "90") ?: "90")
+            player.setProperty("screenshot-png-compression", prefs.getString(PreferenceKeys.SCREENSHOT_PNG_COMPRESSION, "7") ?: "7")
             // 音量增益走 mpv 音量（手势调的是系统音量，两者是乘积关系）：先把上限提到 200%，再按偏好设音量
             player.setProperty("volume-max", "200")
-            player.setProperty("volume", prefs.getString("volume-boost", "100") ?: "100")
-            player.setProperty("audio-delay", prefs.getString("audio-delay", "0") ?: "0")
+            player.setProperty("volume", prefs.getString(PreferenceKeys.VOLUME_BOOST, "100") ?: "100")
+            player.setProperty("audio-delay", prefs.getString(PreferenceKeys.AUDIO_DELAY, "0") ?: "0")
             player.setProperty("video-zoom", "0")
             player.setProperty("video-pan-x", "0")
             player.setProperty("video-pan-y", "0")
-            player.setProperty("sub-scale", prefs.getString("sub-scale", "1.0") ?: "1.0")
-            player.setProperty("sub-delay", prefs.getString("sub-delay", "0") ?: "0")
-            player.setProperty("sub-pos", prefs.getString("sub-pos", "100") ?: "100")
-            player.setProperty("sub-border-size", prefs.getString("sub-border-size", "2.0") ?: "2.0")
-            player.setProperty("sub-color", prefs.getString("sub-color", "#FFFFFF") ?: "#FFFFFF")
-            player.setProperty("sub-border-color", prefs.getString("sub-border-color", "#000000") ?: "#000000")
-            player.setProperty("sub-bold", prefs.getString("sub-bold", "no") ?: "no")
+            player.setProperty("sub-scale", prefs.getString(PreferenceKeys.SUB_SCALE, "1.0") ?: "1.0")
+            player.setProperty("sub-delay", prefs.getString(PreferenceKeys.SUB_DELAY, "0") ?: "0")
+            player.setProperty("sub-pos", prefs.getString(PreferenceKeys.SUB_POS, "100") ?: "100")
+            player.setProperty("sub-border-size", prefs.getString(PreferenceKeys.SUB_BORDER_SIZE, "2.0") ?: "2.0")
+            player.setProperty("sub-color", prefs.getString(PreferenceKeys.SUB_COLOR, "#FFFFFF") ?: "#FFFFFF")
+            player.setProperty("sub-border-color", prefs.getString(PreferenceKeys.SUB_BORDER_COLOR, "#000000") ?: "#000000")
+            player.setProperty("sub-bold", prefs.getString(PreferenceKeys.SUB_BOLD, "no") ?: "no")
             // 字幕更多样式
-            player.setProperty("sub-font", prefs.getString("sub-font", "") ?: "")
-            player.setProperty("sub-shadow-offset", prefs.getString("sub-shadow-offset", "0") ?: "0")
-            player.setProperty("sub-shadow-color", prefs.getString("sub-shadow-color", "#000000") ?: "#000000")
-            player.setProperty("sub-back-color", prefs.getString("sub-back-color", "#00000000") ?: "#00000000")
-            player.setProperty("sub-margin-x", prefs.getString("sub-margin-x", "25") ?: "25")
-            player.setProperty("sub-margin-y", prefs.getString("sub-margin-y", "22") ?: "22")
-            player.setProperty("sub-align-x", prefs.getString("sub-align-x", "center") ?: "center")
-            player.setProperty("sub-align-y", prefs.getString("sub-align-y", "bottom") ?: "bottom")
-            player.setProperty("sub-justify", prefs.getString("sub-justify", "auto") ?: "auto")
-            player.setProperty("sub-blur", prefs.getString("sub-blur", "0") ?: "0")
-            player.setProperty("sub-spacing", prefs.getString("sub-spacing", "0") ?: "0")
-            player.setProperty("secondary-sid", prefs.getString("secondary-sid", "no") ?: "no")
-            player.setProperty("speed", prefs.getString("speed", "1.0") ?: "1.0")
-            player.setProperty("video-aspect-override", prefs.getString("video-aspect-override", "no") ?: "no")
-            val audioMode = prefs.getString("audio-channel", "auto") ?: "auto"
+            player.setProperty("sub-font", prefs.getString(PreferenceKeys.SUB_FONT, "") ?: "")
+            player.setProperty("sub-shadow-offset", prefs.getString(PreferenceKeys.SUB_SHADOW_OFFSET, "0") ?: "0")
+            player.setProperty("sub-shadow-color", prefs.getString(PreferenceKeys.SUB_SHADOW_COLOR, "#000000") ?: "#000000")
+            player.setProperty("sub-back-color", prefs.getString(PreferenceKeys.SUB_BACK_COLOR, "#00000000") ?: "#00000000")
+            player.setProperty("sub-margin-x", prefs.getString(PreferenceKeys.SUB_MARGIN_X, "25") ?: "25")
+            player.setProperty("sub-margin-y", prefs.getString(PreferenceKeys.SUB_MARGIN_Y, "22") ?: "22")
+            player.setProperty("sub-align-x", prefs.getString(PreferenceKeys.SUB_ALIGN_X, "center") ?: "center")
+            player.setProperty("sub-align-y", prefs.getString(PreferenceKeys.SUB_ALIGN_Y, "bottom") ?: "bottom")
+            player.setProperty("sub-justify", prefs.getString(PreferenceKeys.SUB_JUSTIFY, "auto") ?: "auto")
+            player.setProperty("sub-blur", prefs.getString(PreferenceKeys.SUB_BLUR, "0") ?: "0")
+            player.setProperty("sub-spacing", prefs.getString(PreferenceKeys.SUB_SPACING, "0") ?: "0")
+            player.setProperty("secondary-sid", prefs.getString(PreferenceKeys.SECONDARY_SID, "no") ?: "no")
+            player.setProperty("speed", prefs.getString(PreferenceKeys.SPEED, "1.0") ?: "1.0")
+            player.setProperty("video-aspect-override", prefs.getString(PreferenceKeys.VIDEO_ASPECT_OVERRIDE, "no") ?: "no")
+            val audioMode = prefs.getString(PreferenceKeys.AUDIO_CHANNEL, "auto") ?: "auto"
             if (audioMode == "stereo") player.setProperty("audio-channels", "stereo")
             else if (audioMode == "original") player.setProperty("audio-channels", "auto")
             // 切歌重置：新 player 默认无 AB 循环、无文件循环、视频轨道自动
@@ -714,10 +614,7 @@ fun PlayerScreen(
         }
     }
 
-    // 切歌（uri 变化）不重置屏幕方向：只在彻底退出播放器时才恢复系统方向
-    DisposableEffect(Unit) {
-        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
-    }
+    PlayerOrientationRestoreEffect(activity = activity)
 
     // 加载超时判定：20 秒还没拿到时长，判定加载失败并显示 mpv 错误
     LaunchedEffect(uri) {
@@ -754,11 +651,15 @@ fun PlayerScreen(
                 if (!scrubbing) position = p.toFloat().coerceAtMost(duration)
                 // 播放进度每 5 秒落盘一次，不再每秒写 SharedPreferences
                 val now = System.currentTimeMillis()
-                if (now - lastPersistMs >= 5000L) {
+                if (shouldPersistPlaybackProgress(now, lastPersistMs)) {
                     lastPersistMs = now
-                    context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
-                        .putString("uri", uri).putString("name", displayName).putFloat("position", p.toFloat())
-                        .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
+                    persistPlaybackProgress(
+                        context = context,
+                        uri = uri,
+                        displayName = displayName,
+                        position = p.toFloat(),
+                        duration = if (d > 0.0) d.toFloat() else duration
+                    )
                 }
             }
             // keep-open=yes 时播到结尾不发 END_FILE 事件，改看 eof-reached 属性翻边（和 onEofReached 里的切歌逻辑一样）；
@@ -811,8 +712,7 @@ fun PlayerScreen(
             val resumeAtSec = if (resumePositionMs > 0L) {
                 resumePositionMs / 1000f
             } else {
-                val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-                if (recent.getString("uri", null) == uri) recent.getFloat("position", 0f) else 0f
+                readPlaybackResumePosition(context, uri)
             }
             if (resumeAtSec > 5f) {
                 val loaded = withTimeoutOrNull(30_000L) {
@@ -824,30 +724,19 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, playing, infoPanelVisible, moreExpanded, scrubbing) {
-        // 拖进度条期间不自动隐藏，否则松手事件丢了、预览框会赖在画面上
-        if (controlsVisible && playing && !infoPanelVisible && !moreExpanded && !scrubbing) {
-            delay(4500)
-            controlsVisible = false
-        }
-    }
-    // 保险：控制栏一旦隐藏，清掉拖动状态，预览框不残留
-    LaunchedEffect(controlsVisible) {
-        if (!controlsVisible && scrubbing) {
-            scrubbing = false
-            scrubPreviewTime = -1f
-        }
-    }
-    // 更多一排展开后 5 秒自动收回；点进定时子项后重新计时
-    LaunchedEffect(moreExpanded, moreSub) {
-        if (moreExpanded) {
-            delay(5000)
-            moreExpanded = false
-            moreSub = null
-        }
-    }
-    // 更多面板展开时按返回先收起面板，不直接退出播放器
-    BackHandler(enabled = moreExpanded) { moreExpanded = false; moreSub = null }
+    PlayerControlsAutoHideEffects(
+        controlsVisible = controlsVisible,
+        playing = playing,
+        infoPanelVisible = infoPanelVisible,
+        moreExpanded = moreExpanded,
+        moreSub = moreSub,
+        scrubbing = scrubbing,
+        onControlsVisibleChanged = { controlsVisible = it },
+        onScrubbingChanged = { scrubbing = it },
+        onScrubPreviewTimeChanged = { scrubPreviewTime = it },
+        onMoreExpandedChanged = { moreExpanded = it },
+        onMoreSubChanged = { moreSub = it }
+    )
 
     LaunchedEffect(uri) {
         fileSize = runCatching {
@@ -869,152 +758,46 @@ fun PlayerScreen(
     // 所以拖拽层用 down.isConsumed 判断手势是否落在子控件上，落在控件上就让给控件。
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black).clipToBounds()
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { controlsVisible = !controlsVisible },
-                    onDoubleTap = {
-                        playing = !playing
-                        player.setPaused(!playing)
-                    },
-                    // 长按倍速：按住加速到自选倍速，松手/取消恢复正常倍速；暂停时不触发
-                    onLongPress = {
-                        if (latestPlaying && !longPressBoosting) {
-                            longPressBoosting = true
-                            player.setProperty("speed", latestLongPressSpeed)
-                            gestureHint = "${latestLongPressSpeed.removeSuffix(".0")}× 倍速播放"
-                        }
-                    },
-                    onPress = {
-                        tryAwaitRelease()
-                        if (longPressBoosting) {
-                            longPressBoosting = false
-                            player.setProperty("speed", latestSpeedLabel)
-                            gestureHint = ""
-                        }
+.playerGestureInput(
+                uri = uri,
+                leftHanded = leftHanded,
+                density = density,
+                player = player,
+                activity = activity,
+                audioManager = audioManager,
+                isPlaying = latestPlaying,
+                speedLabel = latestSpeedLabel,
+                longPressSpeed = latestLongPressSpeed,
+                longPressBoosting = longPressBoosting,
+                brightness = brightness,
+                videoZoom = videoZoom,
+                videoPanX = videoPanX,
+                videoPanY = videoPanY,
+                aspectMode = aspectMode,
+                videoAspect = videoAspect,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
+                position = latestPosition,
+                duration = latestDuration,
+                onToggleControls = { controlsVisible = !controlsVisible },
+                onTogglePlayback = { playing = !playing; player.setPaused(!playing) },
+                onLongPressBoostChanged = { longPressBoosting = it },
+                onBrightnessChanged = { next ->
+                    brightness = next
+                    activity?.window?.let { window ->
+                        val attrs = window.attributes
+                        attrs.screenBrightness = next
+                        window.attributes = attrs
                     }
-                )
-            }
-            .pointerInput(uri, leftHanded) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    // 手势起点落在子控件（按钮/进度条）上：down 已被子控件消费，
-                    // 本次手势归子控件，拖拽层不跟踪（否则拖进度条会同时触发手势快进/音量）。
-                    // 空白区与黑边的 down 一定未被消费，判定逻辑与原来完全一致。
-                    if (down.isConsumed) return@awaitEachGesture
-                    // 上下边缘留空：从顶部往下滑呼出状态栏、从底部往上滑呼出导航栏时，
-                    // 起点落在边缘条带里的拖拽不跟踪、不消费，交给系统处理，
-                    // 避免同时触发亮度/音量（竖滑）或快进（横滑）。
-                    val edgeMarginPx = with(density) { 48.dp.toPx() }
-                    if (down.position.y < edgeMarginPx || down.position.y > size.height - edgeMarginPx) return@awaitEachGesture
-                    var last = down.position
-                    var total = Offset.Zero
-                    var mode = 0
-                    var multi = false
-                    var previousDistance = 0f
-                    var previousCentroid = Offset.Zero
-                    var initialBrightness = brightness
-                    var initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    var localZoom = videoZoom
-                    var localPanX = videoPanX
-                    var localPanY = videoPanY
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.size >= 2) {
-                            // 双指缩放接管：取消长按倍速
-                            if (longPressBoosting) {
-                                longPressBoosting = false
-                                player.setProperty("speed", latestSpeedLabel)
-                                gestureHint = ""
-                            }
-                            multi = true
-                            mode = 3
-                            val a = pressed[0].position
-                            val b = pressed[1].position
-                            val centroid = (a + b) / 2f
-                            val distance = (a - b).getDistance().coerceAtLeast(1f)
-                            if (previousDistance > 0f) {
-                                val factor = distance / previousDistance
-                                localZoom = (localZoom + kotlin.math.ln(factor.toDouble()).div(kotlin.math.ln(2.0)).toFloat()).coerceIn(-1f, 2f)
-                                // 平移按容器比例累计；上限是放大后画面超出容器的部分，
-                                // 没放大（或缩小）时上限为 0，平移自动回中。
-                                val zoomFactor = kotlin.math.exp(localZoom * kotlin.math.ln(2f))
-                                val containerAspectPx = size.width.toFloat() / size.height.toFloat()
-                                val baseWidthPx: Float
-                                val baseHeightPx: Float
-                                when (aspectMode) {
-                                    1 -> { baseWidthPx = size.width.toFloat(); baseHeightPx = size.height.toFloat() }
-                                    2 -> if (containerAspectPx > videoAspect) { baseWidthPx = size.width.toFloat(); baseHeightPx = size.width / videoAspect } else { baseHeightPx = size.height.toFloat(); baseWidthPx = size.height * videoAspect }
-                                    3 -> if (videoWidth > 0 && videoHeight > 0) { baseWidthPx = videoWidth.toFloat(); baseHeightPx = videoHeight.toFloat() } else if (containerAspectPx > videoAspect) { baseHeightPx = size.height.toFloat(); baseWidthPx = size.height * videoAspect } else { baseWidthPx = size.width.toFloat(); baseHeightPx = size.width / videoAspect }
-                                    else -> if (containerAspectPx > videoAspect) { baseHeightPx = size.height.toFloat(); baseWidthPx = size.height * videoAspect } else { baseWidthPx = size.width.toFloat(); baseHeightPx = size.width / videoAspect }
-                                }
-                                val maxPanX = ((baseWidthPx * zoomFactor - size.width) / 2f / size.width).coerceIn(0f, 2f)
-                                val maxPanY = ((baseHeightPx * zoomFactor - size.height) / 2f / size.height).coerceIn(0f, 2f)
-                                localPanX = (localPanX + (centroid.x - previousCentroid.x) / size.width).coerceIn(-maxPanX, maxPanX)
-                                localPanY = (localPanY + (centroid.y - previousCentroid.y) / size.height).coerceIn(-maxPanY, maxPanY)
-                                // 实时写回状态：画面框尺寸/偏移由状态驱动，mpv 剩余缩放由下面的 LaunchedEffect 下发
-                                videoZoom = localZoom
-                                videoPanX = localPanX
-                                videoPanY = localPanY
-                            }
-                            previousDistance = distance
-                            previousCentroid = centroid
-                            pressed.forEach { it.consume() }
-                        } else if (pressed.size == 1 && !multi) {
-                            val change = pressed[0]
-                            val delta = change.position - last
-                            total += delta
-                            if (mode == 0 && total.getDistance() > viewConfiguration.touchSlop) {
-                                // 子控件（如底部进度条）已先消费了这次移动：它在主流程里比手势层先收到事件。
-                                // 放弃本次手势，避免拖进度条时同时触发手势快进/音量。
-                                if (change.isConsumed) return@awaitEachGesture
-                                mode = if (kotlin.math.abs(total.x) >= kotlin.math.abs(total.y)) 1 else 2
-                                // 开始拖动：取消长按倍速，转成拖动手势
-                                if (longPressBoosting) {
-                                    longPressBoosting = false
-                                    player.setProperty("speed", latestSpeedLabel)
-                                    gestureHint = ""
-                                }
-                            }
-                            if (mode == 1) {
-                                dragOffset += delta.x / size.width * 60f
-                                seekPreview = (latestPosition + dragOffset).coerceIn(0f, latestDuration)
-                                gestureHint = if (dragOffset >= 0f) "快进 ${formatTime(seekPreview)}" else "快退 ${formatTime(seekPreview)}"
-                                change.consume()
-                            } else if (mode == 2) {
-                                val leftSide = down.position.x < size.width / 2f
-                                if (leftSide xor leftHanded) {
-                                    brightness = (initialBrightness - total.y / size.height).coerceIn(0.02f, 1f)
-                                    activity?.window?.let { window ->
-                                        val attrs = window.attributes
-                                        attrs.screenBrightness = brightness
-                                        window.attributes = attrs
-                                    }
-                                    gestureHint = "☀ ${(brightness * 100).toInt()}%"
-                                } else {
-                                    val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                    val next = (initialVolume - total.y / size.height * maxVolume * 1.5f).toInt().coerceIn(0, maxVolume)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                    gestureHint = "🔊 ${(next * 100f / maxVolume.coerceAtLeast(1)).toInt()}%"
-                                }
-                                change.consume()
-                            }
-                            last = change.position
-                        }
-                    } while (event.changes.any { it.pressed })
-                    if (!multi && mode == 1 && dragOffset != 0f) {
-                        player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
-                        dragOffset = 0f
-                        seekPreview = -1f
-                        gestureHint = ""
-                    }
-                    if (multi) {
-                        videoZoom = localZoom
-                        videoPanX = localPanX
-                        videoPanY = localPanY
-                    }
-                }
-            }
+                },
+                onVideoTransformChanged = { zoom, panX, panY ->
+                    videoZoom = zoom
+                    videoPanX = panX
+                    videoPanY = panY
+                },
+                onSeekPreviewChanged = { seekPreview = it },
+                onGestureHintChanged = { gestureHint = it }
+            )
     ) {
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
         val fittedWidth = if (containerAspect > videoAspect) maxHeight * videoAspect else maxWidth
@@ -1064,325 +847,93 @@ fun PlayerScreen(
             player.setProperty("video-pan-x", mpvPanX.toString())
             player.setProperty("video-pan-y", mpvPanY.toString())
         }
-        key(uri) { AndroidView(
-            // 必须用 requiredSize：size 会被父容器约束卡住，框长不过屏幕，
-            // 竖屏时宽度卡死、mpv 又在框内留黑边，等于没放大。超出部分由外层 clipToBounds 裁掉。
+        PlayerVideoSurface(
+            uri = uri,
+            player = player,
             modifier = Modifier.requiredSize(effectiveBoxWidth, effectiveBoxHeight).align(Alignment.Center)
                 .offset(x = maxWidth * boxOffsetFracX, y = maxHeight * boxOffsetFracY),
-            factory = { ctx ->
-                SurfaceView(ctx).also { view ->
-                    view.holder.addCallback(object : SurfaceHolder.Callback {
-                        private var lastWidth = 0
-                        private var lastHeight = 0
+            bufferWidthPx = bufferWidthPx,
+            bufferHeightPx = bufferHeightPx,
+            onSurfaceReadyChanged = { surfaceReady = it }
+        )
 
-                        override fun surfaceCreated(holder: SurfaceHolder) {
-                            surfaceReady = true
-                            lastWidth = holder.surfaceFrame.width()
-                            lastHeight = holder.surfaceFrame.height()
-                            if (holder.surface.isValid) {
-                                player.setSurface(holder.surface)
-                            }
-                        }
-
-                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                            if (width <= 0 || height <= 0 || !holder.surface.isValid) return
-
-                            // SurfaceView may keep the same Surface across an orientation change.
-                            // Rebind it when its buffer dimensions change so libmpv refreshes
-                            // the Android native window / GPU output size.
-                            if (width != lastWidth || height != lastHeight) {
-                                lastWidth = width
-                                lastHeight = height
-                                player.setSurface(holder.surface)
-                            }
-                        }
-
-                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            surfaceReady = false
-                            lastWidth = 0
-                            lastHeight = 0
-                            player.setSurface(null)
-                        }
-                    })
-                }
-            },
-            update = { view ->
-                // 只在基准框变化（切视频/转屏/换比例）时改缓冲尺寸；捏合缩放不改，不闪黑
-                val frame = view.holder.surfaceFrame
-                if (frame.width() != bufferWidthPx || frame.height() != bufferHeightPx) {
-                    view.holder.setFixedSize(bufferWidthPx, bufferHeightPx)
-                }
-            }
-        ) }
-
-        if (gestureHint.isNotBlank()) {
-            Column(
-                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(18.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (seekPreview >= 0f) {
-                    val bitmap = scrubPreviewBitmap
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.width(220.dp).aspectRatio(videoAspect.coerceIn(0.5f, 2.4f)).clip(RoundedCornerShape(10.dp))
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-                Text(gestureHint, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                if (seekPreview >= 0f) {
-                    Spacer(Modifier.height(10.dp))
-                    // 细线进度条，与底部同款：3dp 线 + 主题色已播部分 + 小竖条滑块
-                    val seekFrac = if (duration > 0f) (seekPreview / duration).coerceIn(0f, 1f) else 0f
-                    Box(Modifier.width(220.dp).height(14.dp), contentAlignment = Alignment.CenterStart) {
-                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .42f)))
-                        Box(Modifier.fillMaxWidth(seekFrac).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Accent))
-                        Box(
-                            Modifier.fillMaxWidth(seekFrac).height(14.dp),
-                            contentAlignment = Alignment.CenterEnd
-                        ) {
-                            Box(Modifier.size(4.dp, 14.dp).background(Accent, RoundedCornerShape(2.dp)))
-                        }
-                    }
-                    Text("${formatTime(seekPreview)} / ${formatTime(duration)}", color = Color.White, fontSize = 12.sp)
-                }
-            }
-        }
-
-        // 进度条拖动预览图：跟随滑块位置，抽不到帧时只显示时间
-        if (scrubbing && controlsVisible && duration > 0f) {
-            val previewFrac = (scrubPreviewTime / duration).coerceIn(0f, 1f)
-            val previewWidth = 168.dp
-            val previewOffsetX = ((maxWidth - previewWidth - 16.dp) * previewFrac).coerceIn(8.dp, maxWidth - previewWidth - 8.dp)
-            Column(
-                Modifier.align(Alignment.BottomStart).offset(x = previewOffsetX, y = (-118).dp)
-                    .width(previewWidth)
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                    .padding(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                val bitmap = scrubPreviewBitmap
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(videoAspect.coerceIn(0.5f, 2.4f)).clip(RoundedCornerShape(7.dp))
-                    )
-                } else {
-                    Box(
-                        Modifier.fillMaxWidth().aspectRatio(videoAspect.coerceIn(0.5f, 2.4f))
-                            .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(7.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("预览", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
-                    }
-                }
-                Text(formatTime(scrubPreviewTime), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        PlayerGestureFeedback(
+            gestureHint = gestureHint,
+            seekPreview = seekPreview,
+            scrubPreviewBitmap = scrubPreviewBitmap,
+            videoAspect = videoAspect,
+            duration = duration,
+            scrubbing = scrubbing,
+            controlsVisible = controlsVisible,
+            scrubPreviewTime = scrubPreviewTime,
+            maxWidth = maxWidth,
+            accentColor = Accent
+        )
 
         if (controlsVisible && !pipMode) {
             // Floating, glass-style controls inspired by the supplied reference.
             Box(Modifier.fillMaxSize()) {
-                // 左上：平时三颗按钮（倍速/旋转/更多）；点 › 就在同一排展开成一排图标+文字选项（横竖屏一样，像参考图那排），5 秒后自动收回
-                val topRowScroll = rememberScrollState()
-                Row(
-                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp).fillMaxWidth().horizontalScroll(topRowScroll),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    if (!moreExpanded) {
-                        FloatingPlayerButton("${speedLabel.removeSuffix(".0")}×", "倍速") { activeTool = "倍速" }
-                        FloatingPlayerButton("▱", "旋转") {
-                            landscape = !landscape
-                            activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        }
-                        FloatingPlayerButton("›", "更多") { moreExpanded = true }
-                    } else {
-                        TopRowItem("‹", "收起", "") { moreExpanded = false; moreSub = null }
-                        when (moreSub) {
-                            "定时" -> {
-                                TopRowItem("‹", "返回", "") { moreSub = null }
-                                listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
-                                    TopRowItem("◷", "$mins 分钟后停止", "") {
-                                        timerMinutes = mins; timerActive = true
-                                        timerEndMs = System.currentTimeMillis() + mins * 60_000L
-                                        timerRemainingSec = mins * 60
-                                        moreSub = null
-                                    }
-                                }
-                                TopRowItem("✕", "取消定时", "") {
-                                    timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0; moreSub = null
-                                }
-                            }
-                            else -> {
-                                TopRowItem("${speedLabel.removeSuffix(".0")}×", "速度", "") { activeTool = "倍速" }
-                                TopRowItem("↻", "循环", if (loopEnabled) "开" else "关") {
-                                    loopEnabled = !loopEnabled
-                                    player.setProperty("loop-file", if (loopEnabled) "inf" else "no")
-                                }
-                                TopRowItem("◷", "定时", if (timerActive) "还剩 ${timerRemainingSec / 60} 分钟" else "未设置") {
-                                    moreSub = if (moreSub == "定时") null else "定时"
-                                }
-                                TopRowItem("A⇄B", "AB重复", if (abEnd >= 0f) "已启用" else if (abStart >= 0f) "A 点已设" else "未设置") {
-                                    when {
-                                        abEnd >= 0f -> {
-                                            abStart = -1f; abEnd = -1f
-                                            player.setProperty("ab-loop-a", "no")
-                                            player.setProperty("ab-loop-b", "no")
-                                            gestureHint = "AB循环已取消"
-                                        }
-                                        abStart >= 0f -> {
-                                            abEnd = position.coerceAtLeast(abStart + 0.5f)
-                                            player.setProperty("ab-loop-a", abStart.toString())
-                                            player.setProperty("ab-loop-b", abEnd.toString())
-                                            gestureHint = "AB循环已启用"
-                                        }
-                                        else -> { abStart = position; gestureHint = "A点已设" }
-                                    }
-                                }
-                                TopRowItem("▣", "截屏", "") { takeScreenshot() }
-                                TopRowItem("♪", "后台播放", if (backgroundAudio) "开" else "关") {
-                                    backgroundAudio = !backgroundAudio
-                                    player.setProperty("vid", if (backgroundAudio) "no" else "auto")
-                                }
-                                TopRowItem("▱", "旋转屏幕", if (landscape) "横屏" else "竖屏") {
-                                    landscape = !landscape
-                                    activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                }
-                                TopRowItem("⇄", "切换左右手势", if (leftHanded) "左手" else "右手") { leftHanded = !leftHanded }
-                                TopRowItem("◁▷", "左右翻转", if (flipH) "开" else "关") { flipH = !flipH; applyVideoFilters() }
-                                TopRowItem("△▽", "上下翻转", if (flipV) "开" else "关") { flipV = !flipV; applyVideoFilters() }
-                            }
-                        }
+                PlayerTopToolbar(
+                    speedLabel = speedLabel, moreExpanded = moreExpanded, moreSub = moreSub,
+                    landscape = landscape, activity = activity, timerActive = timerActive,
+                    timerRemainingSec = timerRemainingSec, loopEnabled = loopEnabled,
+                    abStart = abStart, abEnd = abEnd, position = position,
+                    backgroundAudio = backgroundAudio, leftHanded = leftHanded, flipH = flipH, flipV = flipV,
+                    player = player,
+                    onMoreExpandedChange = { moreExpanded = it }, onMoreSubChange = { moreSub = it },
+                    onLandscapeChange = { landscape = it },
+                    onTimerSet = { mins ->
+                        timerMinutes = mins; timerActive = true
+                        timerEndMs = System.currentTimeMillis() + mins * 60_000L
+                        timerRemainingSec = mins * 60; moreSub = null
+                    },
+                    onTimerCancel = { timerActive = false; timerMinutes = 0; timerEndMs = 0L; timerRemainingSec = 0; moreSub = null },
+                    onLoopChange = { loopEnabled = it }, onAbStartChange = { abStart = it }, onAbEndChange = { abEnd = it },
+                    onGestureHint = { gestureHint = it }, onTakeScreenshot = { takeScreenshot() },
+                    onBackgroundAudioChange = { backgroundAudio = it }, onLeftHandedChange = { leftHanded = it },
+                    onFlipHChange = { flipH = it; applyVideoFilters() }, onFlipVChange = { flipV = it; applyVideoFilters() },
+                    onShowInfo = { infoPanelVisible = !infoPanelVisible; controlsVisible = true },
+                    onShowPicture = { pictureSettingsVisible = true; controlsVisible = true },
+                    onShowAudio = { activeTool = "声音" },
+                    onShowSubtitles = { subtitleSettingsVisible = true; controlsVisible = true },
+                    onShowSpeed = { activeTool = "倍速" }
+                )
+
+                PlayerStatusOverlay(
+                    initState = initState,
+                    eofNotice = eofNotice,
+                    loadFailed = loadFailed,
+                    duration = duration,
+                    ready = ready,
+                    buffering = buffering,
+                    bufferingPercent = bufferingPercent,
+                    lastError = if (loadFailed && duration <= 0f) player.lastError() else ""
+                )
+
+                PlayerTransportControls(
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    queueIndex = queue.indexOf(uri),
+                    queueSize = queue.size,
+                    playing = playing,
+                    position = position,
+                    duration = duration,
+                    ready = ready,
+                    accentColor = Accent,
+                    onPrevious = { val index = queue.indexOf(uri); if (index > 0) onSelectMedia(queue[index - 1]) },
+                    onNext = { val index = queue.indexOf(uri); if (index >= 0 && index < queue.lastIndex) onSelectMedia(queue[index + 1]) },
+                    onTogglePlayback = { playing = !playing; player.setPaused(!playing) },
+                    onPositionChange = { value -> position = value; scrubbing = true; scrubPreviewTime = value },
+                    onSeekFinished = {
+                        player.seekTo(position.toDouble())
+                        scrubbing = false
+                        scrubPreviewTime = -1f
                     }
-                }
+                )
 
-                Row(
-                    Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FloatingPlayerButton("ⓘ", "视频信息") { infoPanelVisible = !infoPanelVisible; controlsVisible = true }
-                    FloatingPlayerButton("◐", "画面") { pictureSettingsVisible = true; controlsVisible = true }
-                    FloatingPlayerButton("♫", "声音") { activeTool = "声音" }
-                    FloatingPlayerButton("▤", "字幕") { subtitleSettingsVisible = true; controlsVisible = true }
-                }
-
-
-                if (initState == 2) {
-                    Text("libmpv 初始化失败，请检查运行日志", color = Color.White,
-                        modifier = Modifier.align(Alignment.Center).padding(12.dp))
-                } else if (initState == 0) {
-                    Text("初始化中…", color = Color.White,
-                        modifier = Modifier.align(Alignment.Center).padding(12.dp))
-                }
-
-                if (eofNotice) {
-                    Text("播放已结束", color = Color.White,
-                        modifier = Modifier.align(Alignment.Center).padding(12.dp))
-                }
-
-                // 加载/缓冲/失败提示：不再黑屏干等
-                if (loadFailed && duration <= 0f) {
-                    Column(
-                        Modifier.align(Alignment.Center)
-                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 22.dp, vertical = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("加载失败", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        val error = player.lastError()
-                        if (error.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(error, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text("检查网络或代理设置，点 ⓘ 可看调试日志", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
-                    }
-                } else if (ready && duration <= 0f) {
-                    Column(
-                        Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(color = Color.White)
-                        Spacer(Modifier.height(10.dp))
-                        Text("正在加载…", color = Color.White, fontSize = 14.sp)
-                    }
-                } else if (buffering) {
-                    Column(
-                        Modifier.align(Alignment.Center)
-                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(color = Color.White)
-                        Spacer(Modifier.height(8.dp))
-                        Text("缓冲中 $bufferingPercent%", color = Color.White, fontSize = 13.sp)
-                    }
-                }
-
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    // 播放控制（上一曲/播放暂停/下一曲）在时间线上方
-                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val queueIndex = queue.indexOf(uri)
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                            Text("◀|", color = Color.White, fontSize = 25.sp,
-                                modifier = Modifier.clickable(enabled = queueIndex > 0) { onSelectMedia(queue[queueIndex - 1]) }.padding(12.dp))
-                        }
-                        Box(Modifier.size(62.dp).background(Color.Black.copy(alpha = .38f), CircleShape)
-                            .clickable { playing = !playing; player.setPaused(!playing) }, contentAlignment = Alignment.Center) {
-                            Text(if (playing) "Ⅱ" else "▶", color = Color.White, fontSize = 29.sp)
-                        }
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            Text("|▶", color = Color.White, fontSize = 25.sp,
-                                modifier = Modifier.clickable(enabled = queueIndex >= 0 && queueIndex < queue.lastIndex) { onSelectMedia(queue[queueIndex + 1]) }.padding(12.dp))
-                        }
-                    }
-                    // 时间条缩短：时间放两头，进度条夹中间
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(formatTime(position), color = Color.White, fontSize = 13.sp)
-                        // Round-2 细线进度条：Slider 只保留 28dp 触摸与拖动行为，轨道与滑块透明，细线另画
-                        Box(Modifier.weight(1f).height(28.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .42f)))
-                            val progressFrac = if (duration > 0f) (position / duration).coerceIn(0f, 1f) else 0f
-                            Box(Modifier.fillMaxWidth().height(3.dp), contentAlignment = Alignment.CenterStart) {
-                                Box(Modifier.fillMaxWidth(progressFrac).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Accent)) {
-                                    Box(Modifier.size(4.dp, 14.dp).align(Alignment.CenterEnd).background(Accent, RoundedCornerShape(2.dp)))
-                                }
-                            }
-                            Slider(
-                                value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
-                                onValueChange = { position = it; scrubbing = true; scrubPreviewTime = it },
-                                onValueChangeFinished = {
-                                    player.seekTo(position.toDouble())
-                                    scrubbing = false
-                                    scrubPreviewTime = -1f
-                                },
-                                valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
-                                enabled = ready && duration > 0f,
-                                modifier = Modifier.fillMaxSize(),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.Transparent,
-                                    activeTrackColor = Color.Transparent,
-                                    inactiveTrackColor = Color.Transparent
-                                )
-                            )
-                        }
-                        Text("-${formatTime((duration - position).coerceAtLeast(0f))}", color = Color.White, fontSize = 13.sp)
-                    }
-                }
-
-                Row(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 104.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FloatingPlayerButton(listOf("适应", "拉伸", "裁剪", "100%")[aspectMode], "画面比例") {
+                PlayerAspectPipControls(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 104.dp),
+                    aspectLabel = listOf("适应", "拉伸", "裁剪", "100%")[aspectMode],
+                    onAspectClick = {
                         aspectMode = (aspectMode + 1) % 4
                         when (aspectMode) {
                             1 -> { player.setProperty("keepaspect", "no"); player.setProperty("video-aspect-override", "no") }
@@ -1395,12 +946,16 @@ fun PlayerScreen(
                                 player.setProperty("video-zoom", "0"); videoZoom = 0f; videoPanX = 0f; videoPanY = 0f
                                 player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", "no")
                             }
-                            else -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", playerPrefs.getString("video-aspect-override", "no") ?: "no") }
+                            else -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", playerPrefs.getString(PreferenceKeys.VIDEO_ASPECT_OVERRIDE, "no") ?: "no") }
                         }
                         gestureHint = "画面比例：${listOf("适应", "拉伸", "裁剪", "100%")[aspectMode]}"
+                    },
+                    onPipClick = {
+                        if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let {
+                            it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build())
+                        }
                     }
-                    FloatingPlayerButton("▣", "画中画") { if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { it.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio).build()) } }
-                }
+                )
 
                 Text("‹", color = Color.White, fontSize = 31.sp,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp).clickable { onBack() })
@@ -1411,67 +966,25 @@ fun PlayerScreen(
     }
 
     if (infoPanelVisible && !pipMode) {
-        Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.align(Alignment.CenterStart)
-                .padding(start = 10.dp, top = 58.dp, bottom = 92.dp)
-                .widthIn(max = 320.dp)
-                .fillMaxWidth(0.78f)
-                .clip(RoundedCornerShape(22.dp))
-                .background(AppTheme.colors.panel.copy(alpha = 0.91f))
-                .border(1.dp, AppTheme.colors.border, RoundedCornerShape(22.dp))
-                .padding(horizontal = 11.dp, vertical = 9.dp)
-                .verticalScroll(androidx.compose.foundation.rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("ⓘ  视频信息", color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("×", color = AppTheme.colors.text, fontSize = 26.sp, modifier = Modifier.clickable { infoPanelVisible = false }.padding(horizontal = 8.dp))
-            }
-            HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .18f))
-            Text(displayName, color = AppTheme.colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-            PlayerInfoRow("媒体类型", mediaMime.ifBlank { "未知" })
-            PlayerInfoRow("视频编码", videoCodec.ifBlank { "读取中 / 不可用" })
-            PlayerInfoRow("视频分辨率", if (videoWidth > 0 && videoHeight > 0) "${videoWidth} × ${videoHeight}" else "读取中 / 不可用")
-            PlayerInfoRow("画面比例", String.format(java.util.Locale.US, "%.2f:1", videoAspect))
-            PlayerInfoRow("帧率", if (videoFps > 0f) String.format(java.util.Locale.US, "%.3f fps", videoFps) else "读取中 / 不可用")
-            PlayerInfoRow("视频码率", if (videoBitrate > 0L) formatBitrate(videoBitrate) else "读取中 / 不可用")
-            PlayerInfoRow("文件大小", if (fileSize >= 0L) formatFileSize(fileSize) else "未知")
-            PlayerInfoRow("总时长", formatTime(duration))
-            PlayerInfoRow("当前进度", "${formatTime(position)} / ${formatTime(duration)}")
-            HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .14f))
-            Text("轨道信息", color = PlayerAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            val audioTracks = tracks.filter { it.type == "audio" }
-            val subtitleTracks = tracks.filter { it.type == "sub" }
-            PlayerInfoRow("音频轨道", if (audioTracks.isEmpty()) "无 / 读取中" else "${audioTracks.size} 条 · " + (audioTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { "音轨 ${it.id}" } } } ?: "未选择"))
-            PlayerInfoRow("字幕轨道", if (subtitleTracks.isEmpty()) "无 / 读取中" else "${subtitleTracks.size} 条 · " + (subtitleTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { "字幕 ${it.id}" } } } ?: "未启用"))
-            val decoder = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).getString("hwdec", "auto-safe") ?: "auto-safe"
-            val decoderLabel = if (displayName.substringAfterLast('.', "").lowercase() in listOf("mkv", "webm")) "软件解码（容器兼容策略）" else when (decoder) { "no" -> "软件解码"; "auto" -> "自动硬件解码"; "auto-safe" -> "安全自动解码"; else -> decoder }
-            PlayerInfoRow("解码偏好", decoderLabel)
-            HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .14f))
-            // 调试模式：mpv 最近日志，黑屏/播不了时看这里，可复制发出来定位
-            var debugLogs by remember { mutableStateOf("") }
-            LaunchedEffect(infoPanelVisible) {
-                while (infoPanelVisible) {
-                    debugLogs = player.recentLogs()
-                    delay(1000)
-                }
-            }
-            val clipboard = LocalClipboardManager.current
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("调试日志", color = PlayerAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text("复制", color = PlayerAccent, fontSize = 12.sp,
-                    modifier = Modifier.clickable { clipboard.setText(AnnotatedString(debugLogs)) }.padding(6.dp))
-            }
-            Text(
-                debugLogs.ifBlank { "暂无日志" },
-                color = AppTheme.colors.text.copy(alpha = 0.85f),
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                lineHeight = 13.sp
-            )
-        }
-        }
+        val decoderPreference = context.getSharedPreferences(PreferenceFiles.PLAYER_SETTINGS, android.content.Context.MODE_PRIVATE)
+            .getString(PreferenceKeys.HWDEC, "auto-safe") ?: "auto-safe"
+        PlayerInfoPanel(
+            displayName = displayName,
+            mediaMime = mediaMime,
+            videoCodec = videoCodec,
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
+            videoAspect = videoAspect,
+            videoFps = videoFps,
+            videoBitrate = videoBitrate,
+            fileSize = fileSize,
+            duration = duration,
+            position = position,
+            tracks = tracks,
+            decoderPreference = decoderPreference,
+            onDismiss = { infoPanelVisible = false },
+            readRecentLogs = { player.recentLogs() }
+        )
     }
 
     if (subtitleSettingsVisible && !pipMode) {
@@ -1481,100 +994,92 @@ fun PlayerScreen(
             onDismiss = { subtitleSettingsVisible = false; subtitleFilePickerMode = false }
         ) {
             if (subtitleFilePickerMode) {
-                // 选字幕文件页：已设文件夹里的全部字幕，同名排前面
-                Row(Modifier.fillMaxWidth().clickable { subtitleFilePickerMode = false }.padding(vertical = 8.dp)) { Text("‹ 返回字幕设置", color = PlayerAccent) }
-                val files = subtitleFiles
-                if (subtitleFolderUris.isEmpty()) {
-                    Text("还没有设置字幕文件夹", color = AppTheme.colors.text)
-                    Text("去设置 > 列表 > 字幕文件夹添加，之后这里会列出文件夹里的字幕。", color = PlayerMuted, fontSize = 12.sp, lineHeight = 17.sp)
-                } else if (files == null) {
-                    Text("正在查找字幕…", color = PlayerMuted)
-                } else if (files.isEmpty()) {
-                    Text("这些文件夹里没有找到字幕文件", color = AppTheme.colors.text)
-                    Text("只认 .srt/.ass/.ssa/.vtt/.sub/.smi，换个文件夹试试。", color = PlayerMuted, fontSize = 12.sp, lineHeight = 17.sp)
-                } else {
-                    files.forEach { file ->
-                        Row(Modifier.fillMaxWidth().clickable { loadExternalSubtitle(file.uri, file.name); subtitleFilePickerMode = false }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(file.name, color = AppTheme.colors.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(file.folder, color = PlayerMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
+                PlayerSubtitleFilePickerContent(
+                    folderUris = subtitleFolderUris,
+                    files = subtitleFiles,
+                    onBack = { subtitleFilePickerMode = false },
+                    onSelect = { file -> loadExternalSubtitle(file.uri, file.name); subtitleFilePickerMode = false },
+                    onAddFolder = { subtitleFolderPicker.launch(null) },
+                    onSystemPicker = {
+                        subtitleTargetUri = uri
+                        subtitlePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "application/x-ass", "application/x-ssa"))
                     }
-                }
-                Row(Modifier.fillMaxWidth().clickable { subtitleFolderPicker.launch(null) }.padding(vertical = 8.dp)) { Text("＋ 添加文件夹", color = PlayerAccent) }
-                Row(Modifier.fillMaxWidth().clickable { subtitleTargetUri = uri; subtitlePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "application/x-ass", "application/x-ssa")) }.padding(vertical = 8.dp)) { Text("用系统选择器", color = AppTheme.colors.text) }
+                )
             } else {
-                    Text("字幕来源", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Row(Modifier.fillMaxWidth().clickable { subtitleFilePickerMode = true }.padding(vertical = 8.dp)) { Text("＋ 添加外部字幕文件", color = AppTheme.colors.text) }
-                    if (externalSubtitleName.isNotBlank()) Text("已加载：$externalSubtitleName", color = PlayerMuted, fontSize = 11.sp)
-                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "auto") }.padding(vertical = 6.dp)) { Text("自动选择内置字幕", color = AppTheme.colors.text) }
-                    Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "no") }.padding(vertical = 6.dp)) { Text("关闭字幕", color = AppTheme.colors.text) }
-                    tracks.filter { it.type == "sub" }.forEach { track ->
-                        Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", track.id) }.padding(vertical = 6.dp)) {
-                            Text((track.title.ifBlank { track.language.ifBlank { "字幕轨道 ${track.id}" } }) + if (track.selected) " ✓" else "", color = if (track.selected) PlayerAccent else AppTheme.colors.text)
-                        }
-                    }
+                    PlayerSubtitleTrackSourceContent(
+                        tracks = tracks.filter { it.type == "sub" },
+                        externalSubtitleName = externalSubtitleName,
+                        onAddExternal = { subtitleFilePickerMode = true },
+                        onAutoSelect = { player.setProperty("sid", "auto") },
+                        onDisable = { player.setProperty("sid", "no") },
+                        onSelectTrack = { track -> player.setProperty("sid", track.id) }
+                    )
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                    Text("字幕同步", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                     Text("时间偏移：${"%.1f".format(java.util.Locale.US, subtitleDelay)} 秒", color = AppTheme.colors.text)
-                    // 步进按钮各占 1/6 宽、字号 13sp、内边距 2dp：一行放得下，不再折行
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
-                            TextButton(onClick = { subtitleDelay = (subtitleDelay + delta).coerceIn(-30f, 30f); player.setProperty("sub-delay", subtitleDelay.toString()); playerPrefs.edit().putString("sub-delay", subtitleDelay.toString()).apply() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) { Text(if (delta > 0) "+$delta" else "$delta", fontSize = 13.sp, maxLines = 1) }
+                    PlayerOffsetControls(
+                        title = "字幕同步",
+                        offset = subtitleDelay,
+                        unit = "秒",
+                        onOffsetChange = { delta ->
+                            subtitleDelay = (subtitleDelay + delta).coerceIn(-30f, 30f)
+                            player.setProperty("sub-delay", subtitleDelay.toString())
+                            playerPrefs.edit().putString(PreferenceKeys.SUB_DELAY, subtitleDelay.toString()).apply()
+                        },
+                        onReset = {
+                            subtitleDelay = 0f
+                            player.setProperty("sub-delay", "0")
+                            playerPrefs.edit().putString(PreferenceKeys.SUB_DELAY, "0").apply()
                         }
-                    }
-                    TextButton(onClick = { subtitleDelay = 0f; player.setProperty("sub-delay", "0"); playerPrefs.edit().putString("sub-delay", "0").apply() }) { Text("重置同步") }
+                    )
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                    Text("字幕外观", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    PlayerSettingsSectionHeader("字幕外观")
                     Text("字体大小：${"%.1f".format(java.util.Locale.US, subtitleScale)}×", color = AppTheme.colors.text)
-                    ThinSlider(value = subtitleScale, onValueChange = { subtitleScale = it; player.setProperty("sub-scale", it.toString()) }, valueRange = 0.5f..2.5f, onValueChangeFinished = { playerPrefs.edit().putString("sub-scale", subtitleScale.toString()).apply() })
+                    ThinSlider(value = subtitleScale, onValueChange = { subtitleScale = it; player.setProperty("sub-scale", it.toString()) }, valueRange = 0.5f..2.5f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_SCALE, subtitleScale.toString()).apply() })
                     Text("垂直位置：${subtitlePosition.toInt()}%", color = AppTheme.colors.text)
-                    ThinSlider(value = subtitlePosition, onValueChange = { subtitlePosition = it; player.setProperty("sub-pos", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("sub-pos", subtitlePosition.toInt().toString()).apply() })
+                    ThinSlider(value = subtitlePosition, onValueChange = { subtitlePosition = it; player.setProperty("sub-pos", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_POS, subtitlePosition.toInt().toString()).apply() })
                     Text("描边粗细：${"%.1f".format(java.util.Locale.US, subtitleBorder)}", color = AppTheme.colors.text)
-                    ThinSlider(value = subtitleBorder, onValueChange = { subtitleBorder = it; player.setProperty("sub-border-size", it.toString()) }, valueRange = 0f..6f, onValueChangeFinished = { playerPrefs.edit().putString("sub-border-size", subtitleBorder.toString()).apply() })
-                    AdvChipRow(listOf("白色" to "#FFFFFF", "黄色" to "#FFFF00", "绿色" to "#00FF00", "蓝色" to "#00BFFF"), subtitleColor) { subtitleColor = it; player.setProperty("sub-color", it); playerPrefs.edit().putString("sub-color", it).apply() }
-                    Row(Modifier.fillMaxWidth().clickable { subtitleBold = !subtitleBold; player.setProperty("sub-bold", if (subtitleBold) "yes" else "no"); playerPrefs.edit().putString("sub-bold", if (subtitleBold) "yes" else "no").apply() }.padding(vertical = 8.dp)) { Text(if (subtitleBold) "✓ 粗体字幕" else "□ 粗体字幕", color = AppTheme.colors.text) }
+                    ThinSlider(value = subtitleBorder, onValueChange = { subtitleBorder = it; player.setProperty("sub-border-size", it.toString()) }, valueRange = 0f..6f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_BORDER_SIZE, subtitleBorder.toString()).apply() })
+                    AdvChipRow(listOf("白色" to "#FFFFFF", "黄色" to "#FFFF00", "绿色" to "#00FF00", "蓝色" to "#00BFFF"), subtitleColor) { subtitleColor = it; player.setProperty("sub-color", it); playerPrefs.edit().putString(PreferenceKeys.SUB_COLOR, it).apply() }
+                    Row(Modifier.fillMaxWidth().clickable { subtitleBold = !subtitleBold; player.setProperty("sub-bold", if (subtitleBold) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.SUB_BOLD, if (subtitleBold) "yes" else "no").apply() }.padding(vertical = 8.dp)) { Text(if (subtitleBold) "✓ 粗体字幕" else "□ 粗体字幕", color = AppTheme.colors.text) }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                    Text("字幕样式（更多）", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                    PlayerSettingsSectionHeader("字幕样式（更多）")
                     Text("字体名：留空用默认（需系统已装该字体）", color = AppTheme.colors.text)
-                    OutlinedTextField(value = subFont, onValueChange = { subFont = it; player.setProperty("sub-font", it); playerPrefs.edit().putString("sub-font", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("如 Noto Sans CJK SC", color = PlayerMuted) }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = AppTheme.colors.text, unfocusedTextColor = AppTheme.colors.text, focusedBorderColor = PlayerAccent, unfocusedBorderColor = AppTheme.colors.text.copy(alpha = .3f), cursorColor = PlayerAccent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }))
+                    OutlinedTextField(value = subFont, onValueChange = { subFont = it; player.setProperty("sub-font", it); playerPrefs.edit().putString(PreferenceKeys.SUB_FONT, it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("如 Noto Sans CJK SC", color = PlayerMuted) }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = AppTheme.colors.text, unfocusedTextColor = AppTheme.colors.text, focusedBorderColor = PlayerAccent, unfocusedBorderColor = AppTheme.colors.text.copy(alpha = .3f), cursorColor = PlayerAccent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }))
                     Text("阴影偏移：${"%.1f".format(java.util.Locale.US, subShadowOffset)}", color = AppTheme.colors.text)
-                    ThinSlider(value = subShadowOffset, onValueChange = { subShadowOffset = it; player.setProperty("sub-shadow-offset", it.toString()) }, valueRange = 0f..4f, onValueChangeFinished = { playerPrefs.edit().putString("sub-shadow-offset", subShadowOffset.toString()).apply() })
+                    ThinSlider(value = subShadowOffset, onValueChange = { subShadowOffset = it; player.setProperty("sub-shadow-offset", it.toString()) }, valueRange = 0f..4f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_SHADOW_OFFSET, subShadowOffset.toString()).apply() })
                     Text("阴影颜色", color = AppTheme.colors.text)
-                    AdvChipRow(listOf("黑色" to "#000000", "白色" to "#FFFFFF", "黄色" to "#FFFF00", "蓝色" to "#00BFFF"), subShadowColor) { subShadowColor = it; player.setProperty("sub-shadow-color", it); playerPrefs.edit().putString("sub-shadow-color", it).apply() }
+                    AdvChipRow(listOf("黑色" to "#000000", "白色" to "#FFFFFF", "黄色" to "#FFFF00", "蓝色" to "#00BFFF"), subShadowColor) { subShadowColor = it; player.setProperty("sub-shadow-color", it); playerPrefs.edit().putString(PreferenceKeys.SUB_SHADOW_COLOR, it).apply() }
                     Text("背景颜色", color = AppTheme.colors.text)
-                    AdvChipRow(listOf("透明" to "#00000000", "黑色半透明" to "#80000000", "黑色" to "#000000", "白色" to "#FFFFFF"), subBackColor) { subBackColor = it; player.setProperty("sub-back-color", it); playerPrefs.edit().putString("sub-back-color", it).apply() }
+                    AdvChipRow(listOf("透明" to "#00000000", "黑色半透明" to "#80000000", "黑色" to "#000000", "白色" to "#FFFFFF"), subBackColor) { subBackColor = it; player.setProperty("sub-back-color", it); playerPrefs.edit().putString(PreferenceKeys.SUB_BACK_COLOR, it).apply() }
                     Text("描边颜色", color = AppTheme.colors.text)
-                    AdvChipRow(listOf("黑色" to "#000000", "白色" to "#FFFFFF", "黄色" to "#FFFF00", "蓝色" to "#00BFFF"), subBorderColor) { subBorderColor = it; player.setProperty("sub-border-color", it); playerPrefs.edit().putString("sub-border-color", it).apply() }
+                    AdvChipRow(listOf("黑色" to "#000000", "白色" to "#FFFFFF", "黄色" to "#FFFF00", "蓝色" to "#00BFFF"), subBorderColor) { subBorderColor = it; player.setProperty("sub-border-color", it); playerPrefs.edit().putString(PreferenceKeys.SUB_BORDER_COLOR, it).apply() }
                     Text("左右边距：${subMarginX.toInt()}", color = AppTheme.colors.text)
-                    ThinSlider(value = subMarginX, onValueChange = { subMarginX = it; player.setProperty("sub-margin-x", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("sub-margin-x", subMarginX.toInt().toString()).apply() })
+                    ThinSlider(value = subMarginX, onValueChange = { subMarginX = it; player.setProperty("sub-margin-x", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_MARGIN_X, subMarginX.toInt().toString()).apply() })
                     Text("上下边距：${subMarginY.toInt()}", color = AppTheme.colors.text)
-                    ThinSlider(value = subMarginY, onValueChange = { subMarginY = it; player.setProperty("sub-margin-y", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("sub-margin-y", subMarginY.toInt().toString()).apply() })
+                    ThinSlider(value = subMarginY, onValueChange = { subMarginY = it; player.setProperty("sub-margin-y", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_MARGIN_Y, subMarginY.toInt().toString()).apply() })
                     Text("水平对齐", color = AppTheme.colors.text)
-                    AdvChipRow(listOf("左" to "left", "中" to "center", "右" to "right"), subAlignX) { subAlignX = it; player.setProperty("sub-align-x", it); playerPrefs.edit().putString("sub-align-x", it).apply() }
+                    AdvChipRow(listOf("左" to "left", "中" to "center", "右" to "right"), subAlignX) { subAlignX = it; player.setProperty("sub-align-x", it); playerPrefs.edit().putString(PreferenceKeys.SUB_ALIGN_X, it).apply() }
                     Text("垂直对齐", color = AppTheme.colors.text)
-                    AdvChipRow(listOf("上" to "top", "中" to "center", "下" to "bottom"), subAlignY) { subAlignY = it; player.setProperty("sub-align-y", it); playerPrefs.edit().putString("sub-align-y", it).apply() }
+                    AdvChipRow(listOf("上" to "top", "中" to "center", "下" to "bottom"), subAlignY) { subAlignY = it; player.setProperty("sub-align-y", it); playerPrefs.edit().putString(PreferenceKeys.SUB_ALIGN_Y, it).apply() }
                     Text("多行对齐", color = AppTheme.colors.text)
-                    AdvChipRow(listOf("自动" to "auto", "左" to "left", "中" to "center", "右" to "right"), subJustify) { subJustify = it; player.setProperty("sub-justify", it); playerPrefs.edit().putString("sub-justify", it).apply() }
+                    AdvChipRow(listOf("自动" to "auto", "左" to "left", "中" to "center", "右" to "right"), subJustify) { subJustify = it; player.setProperty("sub-justify", it); playerPrefs.edit().putString(PreferenceKeys.SUB_JUSTIFY, it).apply() }
                     Text("模糊：${"%.1f".format(java.util.Locale.US, subBlur)}", color = AppTheme.colors.text)
-                    ThinSlider(value = subBlur, onValueChange = { subBlur = it; player.setProperty("sub-blur", it.toString()) }, valueRange = 0f..2f, onValueChangeFinished = { playerPrefs.edit().putString("sub-blur", subBlur.toString()).apply() })
+                    ThinSlider(value = subBlur, onValueChange = { subBlur = it; player.setProperty("sub-blur", it.toString()) }, valueRange = 0f..2f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_BLUR, subBlur.toString()).apply() })
                     Text("字间距：${"%.1f".format(java.util.Locale.US, subSpacing)}", color = AppTheme.colors.text)
-                    ThinSlider(value = subSpacing, onValueChange = { subSpacing = it; player.setProperty("sub-spacing", it.toString()) }, valueRange = 0f..5f, onValueChangeFinished = { playerPrefs.edit().putString("sub-spacing", subSpacing.toString()).apply() })
-                    AdvToggleRow(assStyleOverride, "强制覆盖 ASS 自带样式") { assStyleOverride = !assStyleOverride; player.setProperty("ass-style-override", if (assStyleOverride) "yes" else "no"); playerPrefs.edit().putString("ass-style-override", if (assStyleOverride) "yes" else "no").apply() }
+                    ThinSlider(value = subSpacing, onValueChange = { subSpacing = it; player.setProperty("sub-spacing", it.toString()) }, valueRange = 0f..5f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.SUB_SPACING, subSpacing.toString()).apply() })
+                    AdvToggleRow(assStyleOverride, "强制覆盖 ASS 自带样式") { assStyleOverride = !assStyleOverride; player.setProperty("ass-style-override", if (assStyleOverride) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.ASS_STYLE_OVERRIDE, if (assStyleOverride) "yes" else "no").apply() }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                     Text("第二字幕", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Row(Modifier.fillMaxWidth().clickable { secondarySid = "no"; player.setProperty("secondary-sid", "no"); playerPrefs.edit().putString("secondary-sid", "no").apply() }.padding(vertical = 6.dp)) { Text("无" + if (secondarySid == "no") " ✓" else "", color = if (secondarySid == "no") PlayerAccent else AppTheme.colors.text) }
+                    Row(Modifier.fillMaxWidth().clickable { secondarySid = "no"; player.setProperty("secondary-sid", "no"); playerPrefs.edit().putString(PreferenceKeys.SECONDARY_SID, "no").apply() }.padding(vertical = 6.dp)) { Text("无" + if (secondarySid == "no") " ✓" else "", color = if (secondarySid == "no") PlayerAccent else AppTheme.colors.text) }
                     tracks.filter { it.type == "sub" }.forEach { track ->
-                        Row(Modifier.fillMaxWidth().clickable { secondarySid = track.id; player.setProperty("secondary-sid", track.id); playerPrefs.edit().putString("secondary-sid", track.id).apply() }.padding(vertical = 6.dp)) {
+                        Row(Modifier.fillMaxWidth().clickable { secondarySid = track.id; player.setProperty("secondary-sid", track.id); playerPrefs.edit().putString(PreferenceKeys.SECONDARY_SID, track.id).apply() }.padding(vertical = 6.dp)) {
                             Text((track.title.ifBlank { track.language.ifBlank { "字幕轨道 ${track.id}" } }) + if (secondarySid == track.id) " ✓" else "", color = if (secondarySid == track.id) PlayerAccent else AppTheme.colors.text)
                         }
                     }
                     TextButton(onClick = {
                         subtitleScale=1f; subtitleDelay=0f; subtitlePosition=100f; subtitleBorder=2f; subtitleBold=false; subtitleColor="#FFFFFF"; subFont=""; subShadowOffset=0f; subShadowColor="#000000"; subBackColor="#00000000"; subBorderColor="#000000"; subMarginX=25f; subMarginY=22f; subAlignX="center"; subAlignY="bottom"; subJustify="auto"; subBlur=0f; subSpacing=0f; assStyleOverride=false; secondarySid="no"
                         player.setProperty("sub-scale","1"); player.setProperty("sub-delay","0"); player.setProperty("sub-pos","100"); player.setProperty("sub-border-size","2"); player.setProperty("sub-color","#FFFFFF"); player.setProperty("sub-border-color","#000000"); player.setProperty("sub-bold","no"); player.setProperty("sub-font",""); player.setProperty("sub-shadow-offset","0"); player.setProperty("sub-shadow-color","#000000"); player.setProperty("sub-back-color","#00000000"); player.setProperty("sub-margin-x","25"); player.setProperty("sub-margin-y","22"); player.setProperty("sub-align-x","center"); player.setProperty("sub-align-y","bottom"); player.setProperty("sub-justify","auto"); player.setProperty("sub-blur","0"); player.setProperty("sub-spacing","0"); player.setProperty("ass-style-override","no"); player.setProperty("secondary-sid","no")
-                        playerPrefs.edit().putString("sub-scale","1").putString("sub-delay","0").putString("sub-pos","100").putString("sub-border-size","2").putString("sub-color","#FFFFFF").putString("sub-border-color","#000000").putString("sub-bold","no").putString("sub-font","").putString("sub-shadow-offset","0").putString("sub-shadow-color","#000000").putString("sub-back-color","#00000000").putString("sub-margin-x","25").putString("sub-margin-y","22").putString("sub-align-x","center").putString("sub-align-y","bottom").putString("sub-justify","auto").putString("sub-blur","0").putString("sub-spacing","0").putString("ass-style-override","no").putString("secondary-sid","no").apply()
+                        playerPrefs.edit().putString(PreferenceKeys.SUB_SCALE,"1").putString(PreferenceKeys.SUB_DELAY,"0").putString(PreferenceKeys.SUB_POS,"100").putString(PreferenceKeys.SUB_BORDER_SIZE,"2").putString(PreferenceKeys.SUB_COLOR,"#FFFFFF").putString(PreferenceKeys.SUB_BORDER_COLOR,"#000000").putString(PreferenceKeys.SUB_BOLD,"no").putString(PreferenceKeys.SUB_FONT,"").putString(PreferenceKeys.SUB_SHADOW_OFFSET,"0").putString(PreferenceKeys.SUB_SHADOW_COLOR,"#000000").putString(PreferenceKeys.SUB_BACK_COLOR,"#00000000").putString(PreferenceKeys.SUB_MARGIN_X,"25").putString(PreferenceKeys.SUB_MARGIN_Y,"22").putString(PreferenceKeys.SUB_ALIGN_X,"center").putString(PreferenceKeys.SUB_ALIGN_Y,"bottom").putString(PreferenceKeys.SUB_JUSTIFY,"auto").putString(PreferenceKeys.SUB_BLUR,"0").putString(PreferenceKeys.SUB_SPACING,"0").putString(PreferenceKeys.ASS_STYLE_OVERRIDE,"no").putString(PreferenceKeys.SECONDARY_SID,"no").apply()
                     }) { Text("恢复默认字幕样式") }
             }
         }
@@ -1589,117 +1094,139 @@ fun PlayerScreen(
                     if (advancedVideoMode) {
                         // 高级画面：HDR / 缩放 / 平滑运动 / 降噪 / 色彩管理 / 裁剪 / 截屏
                         Row(Modifier.fillMaxWidth().clickable { advancedVideoMode = false }.padding(vertical = 8.dp)) { Text("‹ 返回画面设置", color = PlayerAccent) }
-                        Text("HDR 色调映射", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                        PlayerSettingsSectionHeader("HDR 色调映射")
                         Text("色调映射算法", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("自动" to "auto", "hable" to "hable", "mobius" to "mobius", "reinhard" to "reinhard", "bt.2390" to "bt.2390", "spline" to "spline", "clip" to "clip", "linear" to "linear"), advToneMapping) { advToneMapping = it; player.setProperty("tone-mapping", it); playerPrefs.edit().putString("tone-mapping", it).apply() }
+                        AdvChipRow(listOf("自动" to "auto", "hable" to "hable", "mobius" to "mobius", "reinhard" to "reinhard", "bt.2390" to "bt.2390", "spline" to "spline", "clip" to "clip", "linear" to "linear"), advToneMapping) { advToneMapping = it; player.setProperty("tone-mapping", it); playerPrefs.edit().putString(PreferenceKeys.TONE_MAPPING, it).apply() }
                         Text("色域映射", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("自动" to "auto", "perceptual" to "perceptual", "relative" to "relative", "saturation" to "saturation", "clip" to "clip"), advGamutMapping) { advGamutMapping = it; player.setProperty("gamut-mapping", it); playerPrefs.edit().putString("gamut-mapping", it).apply() }
+                        AdvChipRow(listOf("自动" to "auto", "perceptual" to "perceptual", "relative" to "relative", "saturation" to "saturation", "clip" to "clip"), advGamutMapping) { advGamutMapping = it; player.setProperty("gamut-mapping", it); playerPrefs.edit().putString(PreferenceKeys.GAMUT_MAPPING, it).apply() }
                         Text("目标峰值亮度（nit）", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("自动" to "auto", "200" to "200", "400" to "400", "1000" to "1000", "4000" to "4000"), advTargetPeak) { advTargetPeak = it; player.setProperty("target-peak", it); playerPrefs.edit().putString("target-peak", it).apply() }
-                        AdvToggleRow(advHdrComputePeak, "按每帧实际亮度算峰值") { advHdrComputePeak = !advHdrComputePeak; player.setProperty("hdr-compute-peak", if (advHdrComputePeak) "yes" else "no"); playerPrefs.edit().putString("hdr-compute-peak", if (advHdrComputePeak) "yes" else "no").apply() }
+                        AdvChipRow(listOf("自动" to "auto", "200" to "200", "400" to "400", "1000" to "1000", "4000" to "4000"), advTargetPeak) { advTargetPeak = it; player.setProperty("target-peak", it); playerPrefs.edit().putString(PreferenceKeys.TARGET_PEAK, it).apply() }
+                        AdvToggleRow(advHdrComputePeak, "按每帧实际亮度算峰值") { advHdrComputePeak = !advHdrComputePeak; player.setProperty("hdr-compute-peak", if (advHdrComputePeak) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.HDR_COMPUTE_PEAK, if (advHdrComputePeak) "yes" else "no").apply() }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                        Text("缩放", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                        PlayerSettingsSectionHeader("缩放")
                         Text("放大算法", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("双线性" to "bilinear", "bicubic_fast" to "bicubic_fast", "bicubic" to "bicubic", "lanczos" to "lanczos", "spline36" to "spline36", "spline64" to "spline64", "ewa_lanczossharp" to "ewa_lanczossharp"), advScale) { advScale = it; player.setProperty("scale", it); playerPrefs.edit().putString("scale", it).apply() }
+                        AdvChipRow(listOf("双线性" to "bilinear", "bicubic_fast" to "bicubic_fast", "bicubic" to "bicubic", "lanczos" to "lanczos", "spline36" to "spline36", "spline64" to "spline64", "ewa_lanczossharp" to "ewa_lanczossharp"), advScale) { advScale = it; player.setProperty("scale", it); playerPrefs.edit().putString(PreferenceKeys.SCALE, it).apply() }
                         Text("缩小算法", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("双线性" to "bilinear", "bicubic_fast" to "bicubic_fast", "bicubic" to "bicubic", "lanczos" to "lanczos", "spline36" to "spline36", "spline64" to "spline64", "ewa_lanczossharp" to "ewa_lanczossharp"), advDscale) { advDscale = it; player.setProperty("dscale", it); playerPrefs.edit().putString("dscale", it).apply() }
+                        AdvChipRow(listOf("双线性" to "bilinear", "bicubic_fast" to "bicubic_fast", "bicubic" to "bicubic", "lanczos" to "lanczos", "spline36" to "spline36", "spline64" to "spline64", "ewa_lanczossharp" to "ewa_lanczossharp"), advDscale) { advDscale = it; player.setProperty("dscale", it); playerPrefs.edit().putString(PreferenceKeys.DSCALE, it).apply() }
                         Text("色度缩放算法", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("双线性" to "bilinear", "bicubic_fast" to "bicubic_fast", "bicubic" to "bicubic", "lanczos" to "lanczos", "spline36" to "spline36", "spline64" to "spline64", "ewa_lanczossharp" to "ewa_lanczossharp"), advCscale) { advCscale = it; player.setProperty("cscale", it); playerPrefs.edit().putString("cscale", it).apply() }
-                        AdvToggleRow(advSigmoidUp, "线性光放大（减少边缘光晕）") { advSigmoidUp = !advSigmoidUp; player.setProperty("sigmoid-upscaling", if (advSigmoidUp) "yes" else "no"); playerPrefs.edit().putString("sigmoid-upscaling", if (advSigmoidUp) "yes" else "no").apply() }
-                        AdvToggleRow(advLinearUp, "线性光放大（linear）") { advLinearUp = !advLinearUp; player.setProperty("linear-upscaling", if (advLinearUp) "yes" else "no"); playerPrefs.edit().putString("linear-upscaling", if (advLinearUp) "yes" else "no").apply() }
-                        AdvToggleRow(advLinearDown, "线性光缩小（linear）") { advLinearDown = !advLinearDown; player.setProperty("linear-downscaling", if (advLinearDown) "yes" else "no"); playerPrefs.edit().putString("linear-downscaling", if (advLinearDown) "yes" else "no").apply() }
-                        AdvToggleRow(advCorrectDown, "修正缩小（correct）") { advCorrectDown = !advCorrectDown; player.setProperty("correct-downscaling", if (advCorrectDown) "yes" else "no"); playerPrefs.edit().putString("correct-downscaling", if (advCorrectDown) "yes" else "no").apply() }
+                        AdvChipRow(listOf("双线性" to "bilinear", "bicubic_fast" to "bicubic_fast", "bicubic" to "bicubic", "lanczos" to "lanczos", "spline36" to "spline36", "spline64" to "spline64", "ewa_lanczossharp" to "ewa_lanczossharp"), advCscale) { advCscale = it; player.setProperty("cscale", it); playerPrefs.edit().putString(PreferenceKeys.CSCALE, it).apply() }
+                        AdvToggleRow(advSigmoidUp, "线性光放大（减少边缘光晕）") { advSigmoidUp = !advSigmoidUp; player.setProperty("sigmoid-upscaling", if (advSigmoidUp) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.SIGMOID_UPSCALING, if (advSigmoidUp) "yes" else "no").apply() }
+                        AdvToggleRow(advLinearUp, "线性光放大（linear）") { advLinearUp = !advLinearUp; player.setProperty("linear-upscaling", if (advLinearUp) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.LINEAR_UPSCALING, if (advLinearUp) "yes" else "no").apply() }
+                        AdvToggleRow(advLinearDown, "线性光缩小（linear）") { advLinearDown = !advLinearDown; player.setProperty("linear-downscaling", if (advLinearDown) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.LINEAR_DOWNSCALING, if (advLinearDown) "yes" else "no").apply() }
+                        AdvToggleRow(advCorrectDown, "修正缩小（correct）") { advCorrectDown = !advCorrectDown; player.setProperty("correct-downscaling", if (advCorrectDown) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.CORRECT_DOWNSCALING, if (advCorrectDown) "yes" else "no").apply() }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text("平滑运动", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                        AdvToggleRow(advInterpolation, "插帧平滑运动（费电发热）") { advInterpolation = !advInterpolation; player.setProperty("interpolation", if (advInterpolation) "yes" else "no"); playerPrefs.edit().putString("interpolation", if (advInterpolation) "yes" else "no").apply() }
+                        AdvToggleRow(advInterpolation, "插帧平滑运动（费电发热）") { advInterpolation = !advInterpolation; player.setProperty("interpolation", if (advInterpolation) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.INTERPOLATION, if (advInterpolation) "yes" else "no").apply() }
                         Text("画面同步方式", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("音频" to "audio", "display-resample" to "display-resample", "display-vdrop" to "display-vdrop", "display-adrop" to "display-adrop", "display-desync" to "display-desync"), advVideoSync) { advVideoSync = it; player.setProperty("video-sync", it); playerPrefs.edit().putString("video-sync", it).apply() }
+                        AdvChipRow(listOf("音频" to "audio", "display-resample" to "display-resample", "display-vdrop" to "display-vdrop", "display-adrop" to "display-adrop", "display-desync" to "display-desync"), advVideoSync) { advVideoSync = it; player.setProperty("video-sync", it); playerPrefs.edit().putString(PreferenceKeys.VIDEO_SYNC, it).apply() }
                         Text("插帧算法", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("oversample" to "oversample", "linear" to "linear", "catmull" to "catmull", "mitchell" to "mitchell"), advTscale) { advTscale = it; player.setProperty("tscale", it); playerPrefs.edit().putString("tscale", it).apply() }
+                        AdvChipRow(listOf("oversample" to "oversample", "linear" to "linear", "catmull" to "catmull", "mitchell" to "mitchell"), advTscale) { advTscale = it; player.setProperty("tscale", it); playerPrefs.edit().putString(PreferenceKeys.TSCALE, it).apply() }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text("降噪", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                        AdvToggleRow(hqdn3dOn, "降噪（hqdn3d）") { hqdn3dOn = !hqdn3dOn; playerPrefs.edit().putString("hqdn3d", if (hqdn3dOn) "yes" else "no").apply(); applyVideoFilters() }
+                        AdvToggleRow(hqdn3dOn, "降噪（hqdn3d）") { hqdn3dOn = !hqdn3dOn; playerPrefs.edit().putString(PreferenceKeys.HQDN3D, if (hqdn3dOn) "yes" else "no").apply(); applyVideoFilters() }
                         Text("空间强度：${hqdn3dSpatial.toInt()}", color = AppTheme.colors.text)
-                        ThinSlider(value = hqdn3dSpatial, onValueChange = { hqdn3dSpatial = it; applyVideoFilters() }, valueRange = 0f..10f, onValueChangeFinished = { playerPrefs.edit().putString("hqdn3d-spatial", hqdn3dSpatial.toString()).apply() })
+                        ThinSlider(value = hqdn3dSpatial, onValueChange = { hqdn3dSpatial = it; applyVideoFilters() }, valueRange = 0f..10f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.HQDN3D_SPATIAL, hqdn3dSpatial.toString()).apply() })
                         Text("时间强度：${hqdn3dTemporal.toInt()}", color = AppTheme.colors.text)
-                        ThinSlider(value = hqdn3dTemporal, onValueChange = { hqdn3dTemporal = it; applyVideoFilters() }, valueRange = 0f..10f, onValueChangeFinished = { playerPrefs.edit().putString("hqdn3d-temporal", hqdn3dTemporal.toString()).apply() })
-                        AdvToggleRow(gradfunOn, "去色带滤镜（gradfun）") { gradfunOn = !gradfunOn; playerPrefs.edit().putString("gradfun", if (gradfunOn) "yes" else "no").apply(); applyVideoFilters() }
+                        ThinSlider(value = hqdn3dTemporal, onValueChange = { hqdn3dTemporal = it; applyVideoFilters() }, valueRange = 0f..10f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.HQDN3D_TEMPORAL, hqdn3dTemporal.toString()).apply() })
+                        AdvToggleRow(gradfunOn, "去色带滤镜（gradfun）") { gradfunOn = !gradfunOn; playerPrefs.edit().putString(PreferenceKeys.GRADFUN, if (gradfunOn) "yes" else "no").apply(); applyVideoFilters() }
                         Text("去色带强度：${"%.1f".format(java.util.Locale.US, gradfunStrength)}", color = AppTheme.colors.text)
-                        ThinSlider(value = gradfunStrength, onValueChange = { gradfunStrength = it; applyVideoFilters() }, valueRange = 0.5f..4f, onValueChangeFinished = { playerPrefs.edit().putString("gradfun-strength", gradfunStrength.toString()).apply() })
+                        ThinSlider(value = gradfunStrength, onValueChange = { gradfunStrength = it; applyVideoFilters() }, valueRange = 0.5f..4f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.GRADFUN_STRENGTH, gradfunStrength.toString()).apply() })
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text("色彩管理", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                         Text("输出电平", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("自动" to "auto", "有限" to "limited", "全" to "full"), advOutputLevels) { advOutputLevels = it; player.setProperty("video-output-levels", it); playerPrefs.edit().putString("video-output-levels", it).apply() }
+                        AdvChipRow(listOf("自动" to "auto", "有限" to "limited", "全" to "full"), advOutputLevels) { advOutputLevels = it; player.setProperty("video-output-levels", it); playerPrefs.edit().putString(PreferenceKeys.VIDEO_OUTPUT_LEVELS, it).apply() }
                         Text("抖动位数", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("自动" to "auto", "8" to "8", "16" to "16"), advDitherDepth) { advDitherDepth = it; player.setProperty("dither-depth", it); playerPrefs.edit().putString("dither-depth", it).apply() }
+                        AdvChipRow(listOf("自动" to "auto", "8" to "8", "16" to "16"), advDitherDepth) { advDitherDepth = it; player.setProperty("dither-depth", it); playerPrefs.edit().putString(PreferenceKeys.DITHER_DEPTH, it).apply() }
                         Text("目标色域", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("自动" to "auto", "bt.709" to "bt.709", "bt.2020" to "bt.2020", "dci-p3" to "dci-p3"), advTargetPrim) { advTargetPrim = it; player.setProperty("target-prim", it); playerPrefs.edit().putString("target-prim", it).apply() }
+                        AdvChipRow(listOf("自动" to "auto", "bt.709" to "bt.709", "bt.2020" to "bt.2020", "dci-p3" to "dci-p3"), advTargetPrim) { advTargetPrim = it; player.setProperty("target-prim", it); playerPrefs.edit().putString(PreferenceKeys.TARGET_PRIM, it).apply() }
                         Text("目标传输曲线", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("自动" to "auto", "bt.1886" to "bt.1886", "srgb" to "srgb", "gamma2.2" to "gamma2.2", "pq" to "pq", "hlg" to "hlg", "linear" to "linear"), advTargetTrc) { advTargetTrc = it; player.setProperty("target-trc", it); playerPrefs.edit().putString("target-trc", it).apply() }
-                        AdvToggleRow(advIccAuto, "自动用屏幕 ICC 校准") { advIccAuto = !advIccAuto; player.setProperty("icc-profile-auto", if (advIccAuto) "yes" else "no"); playerPrefs.edit().putString("icc-profile-auto", if (advIccAuto) "yes" else "no").apply() }
+                        AdvChipRow(listOf("自动" to "auto", "bt.1886" to "bt.1886", "srgb" to "srgb", "gamma2.2" to "gamma2.2", "pq" to "pq", "hlg" to "hlg", "linear" to "linear"), advTargetTrc) { advTargetTrc = it; player.setProperty("target-trc", it); playerPrefs.edit().putString(PreferenceKeys.TARGET_TRC, it).apply() }
+                        AdvToggleRow(advIccAuto, "自动用屏幕 ICC 校准") { advIccAuto = !advIccAuto; player.setProperty("icc-profile-auto", if (advIccAuto) "yes" else "no"); playerPrefs.edit().putString(PreferenceKeys.ICC_PROFILE_AUTO, if (advIccAuto) "yes" else "no").apply() }
                         Row(Modifier.fillMaxWidth().clickable { iccPicker.launch(arrayOf("application/octet-stream", "application/vnd.iccprofile")) }.padding(vertical = 8.dp)) { Text(if (advIccPath.isBlank()) "＋ 选择 ICC 文件" else "ICC 文件：${advIccPath.substringAfterLast('/')}（点我换一个）", color = AppTheme.colors.text) }
-                        if (advIccPath.isNotBlank()) Row(Modifier.fillMaxWidth().clickable { advIccPath = ""; playerPrefs.edit().remove("icc-profile").apply(); player.setProperty("icc-profile", ""); java.io.File(context.cacheDir, "icc_profile.icc").delete() }.padding(vertical = 8.dp)) { Text("清除 ICC 文件", color = AppTheme.colors.text) }
+                        if (advIccPath.isNotBlank()) Row(Modifier.fillMaxWidth().clickable { advIccPath = ""; playerPrefs.edit().remove(PreferenceKeys.ICC_PROFILE).apply(); player.setProperty("icc-profile", ""); java.io.File(context.cacheDir, "icc_profile.icc").delete() }.padding(vertical = 8.dp)) { Text("清除 ICC 文件", color = AppTheme.colors.text) }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                        Text("裁剪", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                        Text("左 ${cropLeft.toInt()}%　右 ${cropRight.toInt()}%　上 ${cropTop.toInt()}%　下 ${cropBottom.toInt()}%", color = AppTheme.colors.text)
-                        Text("左", color = AppTheme.colors.text)
-                        ThinSlider(value = cropLeft, onValueChange = { cropLeft = it; applyVideoFilters() }, valueRange = 0f..20f, onValueChangeFinished = { playerPrefs.edit().putString("crop-l", cropLeft.toString()).apply() })
-                        Text("右", color = AppTheme.colors.text)
-                        ThinSlider(value = cropRight, onValueChange = { cropRight = it; applyVideoFilters() }, valueRange = 0f..20f, onValueChangeFinished = { playerPrefs.edit().putString("crop-r", cropRight.toString()).apply() })
-                        Text("上", color = AppTheme.colors.text)
-                        ThinSlider(value = cropTop, onValueChange = { cropTop = it; applyVideoFilters() }, valueRange = 0f..20f, onValueChangeFinished = { playerPrefs.edit().putString("crop-t", cropTop.toString()).apply() })
-                        Text("下", color = AppTheme.colors.text)
-                        ThinSlider(value = cropBottom, onValueChange = { cropBottom = it; applyVideoFilters() }, valueRange = 0f..20f, onValueChangeFinished = { playerPrefs.edit().putString("crop-b", cropBottom.toString()).apply() })
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                        Text("截屏", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                        Text("格式", color = AppTheme.colors.text)
-                        AdvChipRow(listOf("png" to "png", "jpg" to "jpg", "webp" to "webp"), shotFormat) { shotFormat = it; player.setProperty("screenshot-format", it); playerPrefs.edit().putString("screenshot-format", it).apply() }
-                        Text("jpg 质量：${shotJpegQuality.toInt()}", color = AppTheme.colors.text)
-                        ThinSlider(value = shotJpegQuality, onValueChange = { shotJpegQuality = it; player.setProperty("screenshot-jpeg-quality", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("screenshot-jpeg-quality", shotJpegQuality.toInt().toString()).apply() })
-                        Text("png 压缩率：${shotPngCompression.toInt()}", color = AppTheme.colors.text)
-                        ThinSlider(value = shotPngCompression, onValueChange = { shotPngCompression = it; player.setProperty("screenshot-png-compression", it.toInt().toString()) }, valueRange = 0f..9f, onValueChangeFinished = { playerPrefs.edit().putString("screenshot-png-compression", shotPngCompression.toInt().toString()).apply() })
-                        Text("命名模板：留空用默认（%f=视频名 %w=宽 %h=高 %t=时间戳）", color = AppTheme.colors.text)
-                        OutlinedTextField(value = shotTemplate, onValueChange = { shotTemplate = it; playerPrefs.edit().putString("screenshot-template", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("%f_%t", color = PlayerMuted) }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = AppTheme.colors.text, unfocusedTextColor = AppTheme.colors.text, focusedBorderColor = PlayerAccent, unfocusedBorderColor = AppTheme.colors.text.copy(alpha = .3f), cursorColor = PlayerAccent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }))
-                        TextButton(onClick = {
+                        PlayerCropSettingsContent(
+                            left = cropLeft,
+                            right = cropRight,
+                            top = cropTop,
+                            bottom = cropBottom,
+                            onLeftChange = { cropLeft = it; applyVideoFilters() },
+                            onLeftSave = { playerPrefs.edit().putString(PreferenceKeys.CROP_L, cropLeft.toString()).apply() },
+                            onRightChange = { cropRight = it; applyVideoFilters() },
+                            onRightSave = { playerPrefs.edit().putString(PreferenceKeys.CROP_R, cropRight.toString()).apply() },
+                            onTopChange = { cropTop = it; applyVideoFilters() },
+                            onTopSave = { playerPrefs.edit().putString(PreferenceKeys.CROP_T, cropTop.toString()).apply() },
+                            onBottomChange = { cropBottom = it; applyVideoFilters() },
+                            onBottomSave = { playerPrefs.edit().putString(PreferenceKeys.CROP_B, cropBottom.toString()).apply() }
+                        )
+PlayerScreenshotSettingsContent(
+                            format = shotFormat,
+                            onFormatChange = { shotFormat = it; player.setProperty("screenshot-format", it); playerPrefs.edit().putString(PreferenceKeys.SCREENSHOT_FORMAT, it).apply() },
+                            jpegQuality = shotJpegQuality,
+                            onJpegQualityChange = { shotJpegQuality = it; player.setProperty("screenshot-jpeg-quality", it.toInt().toString()) },
+                            onJpegQualitySave = { playerPrefs.edit().putString(PreferenceKeys.SCREENSHOT_JPEG_QUALITY, shotJpegQuality.toInt().toString()).apply() },
+                            pngCompression = shotPngCompression,
+                            onPngCompressionChange = { shotPngCompression = it; player.setProperty("screenshot-png-compression", it.toInt().toString()) },
+                            onPngCompressionSave = { playerPrefs.edit().putString(PreferenceKeys.SCREENSHOT_PNG_COMPRESSION, shotPngCompression.toInt().toString()).apply() },
+                            template = shotTemplate,
+                            onTemplateChange = { shotTemplate = it; playerPrefs.edit().putString(PreferenceKeys.SCREENSHOT_TEMPLATE, it).apply() },
+                            keyboardController = keyboardController
+                        )
+TextButton(onClick = {
                             advToneMapping="auto"; advGamutMapping="auto"; advTargetPeak="auto"; advHdrComputePeak=false; advScale="bilinear"; advDscale="bilinear"; advCscale="bilinear"; advSigmoidUp=false; advLinearUp=false; advLinearDown=false; advCorrectDown=false; advInterpolation=false; advVideoSync="audio"; advTscale="oversample"; hqdn3dOn=false; hqdn3dSpatial=4f; hqdn3dTemporal=6f; gradfunOn=false; gradfunStrength=1.2f; advOutputLevels="auto"; advDitherDepth="auto"; advTargetPrim="auto"; advTargetTrc="auto"; advIccAuto=false; advIccPath=""; cropLeft=0f; cropRight=0f; cropTop=0f; cropBottom=0f; shotFormat="png"; shotJpegQuality=90f; shotPngCompression=7f; shotTemplate=""
                             player.setProperty("tone-mapping","auto"); player.setProperty("gamut-mapping","auto"); player.setProperty("target-peak","auto"); player.setProperty("hdr-compute-peak","no"); player.setProperty("scale","bilinear"); player.setProperty("dscale","bilinear"); player.setProperty("cscale","bilinear"); player.setProperty("sigmoid-upscaling","no"); player.setProperty("linear-upscaling","no"); player.setProperty("linear-downscaling","no"); player.setProperty("correct-downscaling","no"); player.setProperty("interpolation","no"); player.setProperty("video-sync","audio"); player.setProperty("tscale","oversample"); player.setProperty("video-output-levels","auto"); player.setProperty("dither-depth","auto"); player.setProperty("target-prim","auto"); player.setProperty("target-trc","auto"); player.setProperty("icc-profile-auto","no"); player.setProperty("icc-profile",""); player.setProperty("screenshot-format","png"); player.setProperty("screenshot-jpeg-quality","90"); player.setProperty("screenshot-png-compression","7")
                             java.io.File(context.cacheDir, "icc_profile.icc").delete()
                             applyVideoFilters()
-                            playerPrefs.edit().putString("tone-mapping","auto").putString("gamut-mapping","auto").putString("target-peak","auto").putString("hdr-compute-peak","no").putString("scale","bilinear").putString("dscale","bilinear").putString("cscale","bilinear").putString("sigmoid-upscaling","no").putString("linear-upscaling","no").putString("linear-downscaling","no").putString("correct-downscaling","no").putString("interpolation","no").putString("video-sync","audio").putString("tscale","oversample").putString("hqdn3d","no").putString("hqdn3d-spatial","4").putString("hqdn3d-temporal","6").putString("gradfun","no").putString("gradfun-strength","1.2").putString("video-output-levels","auto").putString("dither-depth","auto").putString("target-prim","auto").putString("target-trc","auto").putString("icc-profile-auto","no").remove("icc-profile").putString("crop-l","0").putString("crop-r","0").putString("crop-t","0").putString("crop-b","0").putString("screenshot-format","png").putString("screenshot-jpeg-quality","90").putString("screenshot-png-compression","7").putString("screenshot-template","").apply()
+                            playerPrefs.edit().putString(PreferenceKeys.TONE_MAPPING,"auto").putString(PreferenceKeys.GAMUT_MAPPING,"auto").putString(PreferenceKeys.TARGET_PEAK,"auto").putString(PreferenceKeys.HDR_COMPUTE_PEAK,"no").putString(PreferenceKeys.SCALE,"bilinear").putString(PreferenceKeys.DSCALE,"bilinear").putString(PreferenceKeys.CSCALE,"bilinear").putString(PreferenceKeys.SIGMOID_UPSCALING,"no").putString(PreferenceKeys.LINEAR_UPSCALING,"no").putString(PreferenceKeys.LINEAR_DOWNSCALING,"no").putString(PreferenceKeys.CORRECT_DOWNSCALING,"no").putString(PreferenceKeys.INTERPOLATION,"no").putString(PreferenceKeys.VIDEO_SYNC,"audio").putString(PreferenceKeys.TSCALE,"oversample").putString(PreferenceKeys.HQDN3D,"no").putString(PreferenceKeys.HQDN3D_SPATIAL,"4").putString(PreferenceKeys.HQDN3D_TEMPORAL,"6").putString(PreferenceKeys.GRADFUN,"no").putString(PreferenceKeys.GRADFUN_STRENGTH,"1.2").putString(PreferenceKeys.VIDEO_OUTPUT_LEVELS,"auto").putString(PreferenceKeys.DITHER_DEPTH,"auto").putString(PreferenceKeys.TARGET_PRIM,"auto").putString(PreferenceKeys.TARGET_TRC,"auto").putString(PreferenceKeys.ICC_PROFILE_AUTO,"no").remove(PreferenceKeys.ICC_PROFILE).putString(PreferenceKeys.CROP_L,"0").putString(PreferenceKeys.CROP_R,"0").putString(PreferenceKeys.CROP_T,"0").putString(PreferenceKeys.CROP_B,"0").putString(PreferenceKeys.SCREENSHOT_FORMAT,"png").putString(PreferenceKeys.SCREENSHOT_JPEG_QUALITY,"90").putString(PreferenceKeys.SCREENSHOT_PNG_COMPRESSION,"7").putString(PreferenceKeys.SCREENSHOT_TEMPLATE,"").apply()
                         }) { Text("恢复默认高级画面") }
                     } else {
-                    Text("画面调整", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Text("亮度：${picBrightness.toInt()}", color = AppTheme.colors.text)
-                    ThinSlider(value = picBrightness, onValueChange = { picBrightness = it; player.setProperty("brightness", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("brightness", picBrightness.toInt().toString()).apply() })
-                    Text("对比度：${picContrast.toInt()}", color = AppTheme.colors.text)
-                    ThinSlider(value = picContrast, onValueChange = { picContrast = it; player.setProperty("contrast", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("contrast", picContrast.toInt().toString()).apply() })
-                    Text("饱和度：${picSaturation.toInt()}", color = AppTheme.colors.text)
-                    ThinSlider(value = picSaturation, onValueChange = { picSaturation = it; player.setProperty("saturation", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("saturation", picSaturation.toInt().toString()).apply() })
-                    Text("伽马：${picGamma.toInt()}", color = AppTheme.colors.text)
-                    ThinSlider(value = picGamma, onValueChange = { picGamma = it; player.setProperty("gamma", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("gamma", picGamma.toInt().toString()).apply() })
-                    Text("色调：${picHue.toInt()}", color = AppTheme.colors.text)
-                    ThinSlider(value = picHue, onValueChange = { picHue = it; player.setProperty("hue", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("hue", picHue.toInt().toString()).apply() })
-                    Text("铺满：${"%.2f".format(java.util.Locale.US, picPanscan)}", color = AppTheme.colors.text)
-                    ThinSlider(value = picPanscan, onValueChange = { picPanscan = it; player.setProperty("panscan", it.toString()) }, valueRange = 0f..1f, onValueChangeFinished = { playerPrefs.edit().putString("panscan", picPanscan.toString()).apply() })
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                    Text("旋转", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(0, 90, 180, 270).forEach { deg ->
-                            TextButton(onClick = { videoRotate = deg; player.setProperty("video-rotate", deg.toString()); playerPrefs.edit().putString("video-rotate", deg.toString()).apply() }) { Text("${deg}°", color = if (videoRotate == deg) PlayerAccent else AppTheme.colors.text) }
-                        }
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                    Text("其他", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Row(Modifier.fillMaxWidth().clickable { deinterlaceOn = !deinterlaceOn; player.setProperty("deinterlace", if (deinterlaceOn) "yes" else "no"); playerPrefs.edit().putString("deinterlace", if (deinterlaceOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (deinterlaceOn) "✓ 去隔行" else "□ 去隔行", color = AppTheme.colors.text) }
-                    Row(Modifier.fillMaxWidth().clickable { debandOn = !debandOn; player.setProperty("deband", if (debandOn) "yes" else "no"); playerPrefs.edit().putString("deband", if (debandOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (debandOn) "✓ 去色带" else "□ 去色带", color = AppTheme.colors.text) }
-                    Text("锐化：${"%.1f".format(java.util.Locale.US, sharpness)}", color = AppTheme.colors.text)
-                    ThinSlider(value = sharpness, onValueChange = { sharpness = it; applyVideoFilters() }, valueRange = 0f..1.5f, onValueChangeFinished = { playerPrefs.edit().putString("sharpness", sharpness.toString()).apply() })
+                    PlayerPictureBasicControls(
+                        brightness = picBrightness,
+                        contrast = picContrast,
+                        saturation = picSaturation,
+                        gamma = picGamma,
+                        hue = picHue,
+                        panscan = picPanscan,
+                        onBrightnessChange = { picBrightness = it; player.setProperty("brightness", it.toInt().toString()) },
+                        onBrightnessSave = { playerPrefs.edit().putString(PreferenceKeys.BRIGHTNESS, picBrightness.toInt().toString()).apply() },
+                        onContrastChange = { picContrast = it; player.setProperty("contrast", it.toInt().toString()) },
+                        onContrastSave = { playerPrefs.edit().putString(PreferenceKeys.CONTRAST, picContrast.toInt().toString()).apply() },
+                        onSaturationChange = { picSaturation = it; player.setProperty("saturation", it.toInt().toString()) },
+                        onSaturationSave = { playerPrefs.edit().putString(PreferenceKeys.SATURATION, picSaturation.toInt().toString()).apply() },
+                        onGammaChange = { picGamma = it; player.setProperty("gamma", it.toInt().toString()) },
+                        onGammaSave = { playerPrefs.edit().putString(PreferenceKeys.GAMMA, picGamma.toInt().toString()).apply() },
+                        onHueChange = { picHue = it; player.setProperty("hue", it.toInt().toString()) },
+                        onHueSave = { playerPrefs.edit().putString(PreferenceKeys.HUE, picHue.toInt().toString()).apply() },
+                        onPanscanChange = { picPanscan = it; player.setProperty("panscan", it.toString()) },
+                        onPanscanSave = { playerPrefs.edit().putString(PreferenceKeys.PANSCAN, picPanscan.toString()).apply() },
+                        videoRotate = videoRotate,
+                        onVideoRotateChange = { deg ->
+                            videoRotate = deg
+                            player.setProperty("video-rotate", deg.toString())
+                            playerPrefs.edit().putString(PreferenceKeys.VIDEO_ROTATE, deg.toString()).apply()
+                        },
+                        deinterlaceOn = deinterlaceOn,
+                        onDeinterlaceToggle = {
+                            deinterlaceOn = !deinterlaceOn
+                            player.setProperty("deinterlace", if (deinterlaceOn) "yes" else "no")
+                            playerPrefs.edit().putString(PreferenceKeys.DEINTERLACE, if (deinterlaceOn) "yes" else "no").apply()
+                        },
+                        debandOn = debandOn,
+                        onDebandToggle = {
+                            debandOn = !debandOn
+                            player.setProperty("deband", if (debandOn) "yes" else "no")
+                            playerPrefs.edit().putString(PreferenceKeys.DEBAND, if (debandOn) "yes" else "no").apply()
+                        },
+                        sharpness = sharpness,
+                        onSharpnessChange = { sharpness = it; applyVideoFilters() },
+                        onSharpnessSave = { playerPrefs.edit().putString(PreferenceKeys.SHARPNESS, sharpness.toString()).apply() }
+                    )
                     Row(Modifier.fillMaxWidth().clickable { advancedVideoMode = true }.padding(vertical = 8.dp)) { Text("高级画面 ›", color = PlayerAccent) }
                     TextButton(onClick = {
                         picBrightness = 0f; picContrast = 0f; picSaturation = 0f; picGamma = 0f; picHue = 0f; picPanscan = 0f; videoRotate = 0; deinterlaceOn = false; debandOn = false; sharpness = 0f
                         player.setProperty("brightness", "0"); player.setProperty("contrast", "0"); player.setProperty("saturation", "0"); player.setProperty("gamma", "0"); player.setProperty("hue", "0"); player.setProperty("panscan", "0"); player.setProperty("video-rotate", "0"); player.setProperty("deinterlace", "no"); player.setProperty("deband", "no")
                         applyVideoFilters()
-                        playerPrefs.edit().putString("brightness", "0").putString("contrast", "0").putString("saturation", "0").putString("gamma", "0").putString("hue", "0").putString("panscan", "0").putString("video-rotate", "0").putString("deinterlace", "no").putString("deband", "no").putString("sharpness", "0").apply()
+                        playerPrefs.edit().putString(PreferenceKeys.BRIGHTNESS, "0").putString(PreferenceKeys.CONTRAST, "0").putString(PreferenceKeys.SATURATION, "0").putString(PreferenceKeys.GAMMA, "0").putString(PreferenceKeys.HUE, "0").putString(PreferenceKeys.PANSCAN, "0").putString(PreferenceKeys.VIDEO_ROTATE, "0").putString(PreferenceKeys.DEINTERLACE, "no").putString(PreferenceKeys.DEBAND, "no").putString(PreferenceKeys.SHARPNESS, "0").apply()
                     }) { Text("恢复默认画面") }
                     }
         }
@@ -1707,10 +1234,6 @@ fun PlayerScreen(
 
     if (!pipMode) activeTool?.let { tool ->
         val available = if (tool == "字幕") tracks.filter { it.type == "sub" } else tracks.filter { it.type == "audio" }
-        val options = when (tool) {
-            "倍速" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
-            else -> emptyList()
-        }
         SideDialog(
             title = tool,
             isLandscape = isLandscape,
@@ -1731,87 +1254,68 @@ fun PlayerScreen(
                             listOf("自动" to "auto", "立体声" to "stereo", "原始声道" to "original").forEach { (label, mode) ->
                                 Row(Modifier.fillMaxWidth().clickable {
                                     player.setProperty("audio-channels", if (mode == "original") "auto" else mode)
-                                    context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).edit().putString("audio-channel", mode).apply()
+                                    context.getSharedPreferences(PreferenceFiles.PLAYER_SETTINGS, android.content.Context.MODE_PRIVATE).edit().putString(PreferenceKeys.AUDIO_CHANNEL, mode).apply()
                                 }.padding(vertical = 10.dp)) {
                                     Text(label, color = AppTheme.colors.text)
                                 }
                             }
                             Text("音轨选择", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                         }
-                        if (available.isEmpty()) Text("当前媒体没有可用轨道", color = PlayerMuted)
-                        available.forEach { track ->
-                            val title = (if (track.title.isNotBlank()) track.title else track.language.ifBlank { "轨道" }) + " · #" + track.id + if (track.selected) " ✓" else ""
-                            Row(Modifier.fillMaxWidth().clickable {
-                                player.setProperty(property, track.id); activeTool = null
-                            }.padding(vertical = 12.dp)) {
-                                Text(title, color = if (track.selected) PlayerAccent else AppTheme.colors.text)
+                        PlayerTrackRows(
+                            tracks = available,
+                            emptyText = "当前媒体没有可用轨道",
+                            onSelect = { track -> player.setProperty(property, track.id); activeTool = null },
+                            label = { track ->
+                                (if (track.title.isNotBlank()) track.title else track.language.ifBlank { "轨道" }) +
+                                    " · #" + track.id + if (track.selected) " ✓" else ""
                             }
-                        }
+                        )
                         if (tool == "声音") {
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                            Text("音量", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
+                            PlayerSettingsSectionHeader("音量")
                             Text("音量增益：${volumeBoost.toInt()}%（手势调的是系统音量，两者相乘）", color = AppTheme.colors.text)
-                            Slider(value = volumeBoost, onValueChange = { volumeBoost = it; player.setProperty("volume", it.toInt().toString()) }, valueRange = 100f..200f, onValueChangeFinished = { playerPrefs.edit().putString("volume-boost", volumeBoost.toInt().toString()).apply() })
+                            Slider(value = volumeBoost, onValueChange = { volumeBoost = it; player.setProperty("volume", it.toInt().toString()) }, valueRange = 100f..200f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.VOLUME_BOOST, volumeBoost.toInt().toString()).apply() })
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                            Text("音画同步", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                            Text("时间偏移：${"%.1f".format(java.util.Locale.US, audioDelay)} 秒", color = AppTheme.colors.text)
-                            // 音画同步步进按钮：与字幕同步同款，一行放得下，不再折行
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
-                                    TextButton(onClick = { audioDelay = (audioDelay + delta).coerceIn(-30f, 30f); player.setProperty("audio-delay", audioDelay.toString()); playerPrefs.edit().putString("audio-delay", audioDelay.toString()).apply() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) { Text(if (delta > 0) "+$delta" else "$delta", fontSize = 13.sp, maxLines = 1) }
+                            PlayerOffsetControls(
+                                title = "音画同步",
+                                offset = audioDelay,
+                                unit = "秒",
+                                onOffsetChange = { delta ->
+                                    audioDelay = (audioDelay + delta).coerceIn(-30f, 30f)
+                                    player.setProperty("audio-delay", audioDelay.toString())
+                                    playerPrefs.edit().putString(PreferenceKeys.AUDIO_DELAY, audioDelay.toString()).apply()
+                                },
+                                onReset = {
+                                    audioDelay = 0f
+                                    player.setProperty("audio-delay", "0")
+                                    playerPrefs.edit().putString(PreferenceKeys.AUDIO_DELAY, "0").apply()
                                 }
-                            }
-                            TextButton(onClick = { audioDelay = 0f; player.setProperty("audio-delay", "0"); playerPrefs.edit().putString("audio-delay", "0").apply() }) { Text("重置同步") }
+                            )
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                            Text("音效", color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                            Row(Modifier.fillMaxWidth().clickable { dynaudnormOn = !dynaudnormOn; applyAudioFilters(); playerPrefs.edit().putString("dynaudnorm", if (dynaudnormOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (dynaudnormOn) "✓ 动态均衡" else "□ 动态均衡", color = AppTheme.colors.text) }
-                            Row(Modifier.fillMaxWidth().clickable { extrastereoOn = !extrastereoOn; applyAudioFilters(); playerPrefs.edit().putString("extrastereo", if (extrastereoOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (extrastereoOn) "✓ 立体声扩展" else "□ 立体声扩展", color = AppTheme.colors.text) }
-                            Row(Modifier.fillMaxWidth().clickable { earwaxOn = !earwaxOn; applyAudioFilters(); playerPrefs.edit().putString("earwax", if (earwaxOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (earwaxOn) "✓ 耳机串音" else "□ 耳机串音", color = AppTheme.colors.text) }
+                            PlayerSettingsSectionHeader("音效")
+                            Row(Modifier.fillMaxWidth().clickable { dynaudnormOn = !dynaudnormOn; applyAudioFilters(); playerPrefs.edit().putString(PreferenceKeys.DYNAUDNORM, if (dynaudnormOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (dynaudnormOn) "✓ 动态均衡" else "□ 动态均衡", color = AppTheme.colors.text) }
+                            Row(Modifier.fillMaxWidth().clickable { extrastereoOn = !extrastereoOn; applyAudioFilters(); playerPrefs.edit().putString(PreferenceKeys.EXTRASTEREO, if (extrastereoOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (extrastereoOn) "✓ 立体声扩展" else "□ 立体声扩展", color = AppTheme.colors.text) }
+                            Row(Modifier.fillMaxWidth().clickable { earwaxOn = !earwaxOn; applyAudioFilters(); playerPrefs.edit().putString(PreferenceKeys.EARWAX, if (earwaxOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (earwaxOn) "✓ 耳机串音" else "□ 耳机串音", color = AppTheme.colors.text) }
                             Text("低音：${"%.1f".format(java.util.Locale.US, bassGain)} dB", color = AppTheme.colors.text)
-                            Slider(value = bassGain, onValueChange = { bassGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString("bass-gain", bassGain.toString()).apply() })
+                            Slider(value = bassGain, onValueChange = { bassGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.BASS_GAIN, bassGain.toString()).apply() })
                             Text("高音：${"%.1f".format(java.util.Locale.US, trebleGain)} dB", color = AppTheme.colors.text)
-                            Slider(value = trebleGain, onValueChange = { trebleGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString("treble-gain", trebleGain.toString()).apply() })
+                            Slider(value = trebleGain, onValueChange = { trebleGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString(PreferenceKeys.TREBLE_GAIN, trebleGain.toString()).apply() })
                             TextButton(onClick = {
                                 volumeBoost = 100f; audioDelay = 0f; dynaudnormOn = false; extrastereoOn = false; earwaxOn = false; bassGain = 0f; trebleGain = 0f
                                 player.setProperty("volume", "100"); player.setProperty("audio-delay", "0")
                                 applyAudioFilters()
-                                playerPrefs.edit().putString("volume-boost", "100").putString("audio-delay", "0").putString("dynaudnorm", "no").putString("extrastereo", "no").putString("earwax", "no").putString("bass-gain", "0").putString("treble-gain", "0").apply()
+                                playerPrefs.edit().putString(PreferenceKeys.VOLUME_BOOST, "100").putString(PreferenceKeys.AUDIO_DELAY, "0").putString(PreferenceKeys.DYNAUDNORM, "no").putString(PreferenceKeys.EXTRASTEREO, "no").putString(PreferenceKeys.EARWAX, "no").putString(PreferenceKeys.BASS_GAIN, "0").putString(PreferenceKeys.TREBLE_GAIN, "0").apply()
                             }) { Text("恢复默认声音") }
                         }
                     } else if (tool == "倍速") {
-                        Text("播放倍速", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
-                        options.forEach { option ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                player.setProperty("speed", option.second)
-                                speedLabel = option.second
-                                playerPrefs.edit().putString("speed", option.second).apply()
-                                activeTool = null
-                            }.padding(vertical = 12.dp)) {
-                                Text(
-                                    option.first + if (option.second == speedLabel) " ✓" else "",
-                                    color = if (option.second == speedLabel) PlayerAccent else AppTheme.colors.text
-                                )
-                            }
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
-                        val adjustableLongPressSpeed = (longPressSpeed.toFloatOrNull() ?: 2f).coerceIn(1.5f, 8f)
-                        Text("长按倍速（按住画面加速，松手恢复）", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
-                        Text("当前：${String.format(java.util.Locale.US, "%.1f", adjustableLongPressSpeed)}×", color = AppTheme.colors.text, fontSize = 14.sp)
-                        Slider(
-                            value = adjustableLongPressSpeed,
-                            onValueChange = { value ->
-                                longPressSpeed = String.format(java.util.Locale.US, "%.1f", value)
-                            },
-                            valueRange = 1.5f..8f,
-                            steps = 12,
-                            onValueChangeFinished = {
-                                playerPrefs.edit().putString("long-press-speed", longPressSpeed).apply()
-                            }
+                        PlaybackSpeedToolContent(
+                            speedLabel = speedLabel,
+                            onPlaybackSpeedChange = { value -> speedLabel = value; player.setProperty("speed", value) },
+                            onPlaybackSpeedSave = { playerPrefs.edit().putString(PreferenceKeys.SPEED, speedLabel).apply() },
+                            longPressSpeed = longPressSpeed,
+                            onLongPressSpeedChange = { longPressSpeed = it },
+                            onLongPressSpeedSave = { playerPrefs.edit().putString(PreferenceKeys.LONG_PRESS_SPEED, longPressSpeed).apply() }
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("1.5×", color = Muted, fontSize = 11.sp)
-                            Text("8.0×", color = Muted, fontSize = 11.sp)
-                        }
                     } else {
                         Row(Modifier.fillMaxWidth().clickable {
                             player.setPaused(true); playing = false; activeTool = null
