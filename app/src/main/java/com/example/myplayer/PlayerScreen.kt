@@ -1119,7 +1119,7 @@ fun PlayerScreen(
             player.setProperty("video-pan-x", mpvPanX.toString())
             player.setProperty("video-pan-y", mpvPanY.toString())
         }
-        AndroidView(
+        key(uri) { AndroidView(
             // 必须用 requiredSize：size 会被父容器约束卡住，框长不过屏幕，
             // 竖屏时宽度卡死、mpv 又在框内留黑边，等于没放大。超出部分由外层 clipToBounds 裁掉。
             modifier = Modifier.requiredSize(effectiveBoxWidth, effectiveBoxHeight).align(Alignment.Center)
@@ -1181,7 +1181,7 @@ fun PlayerScreen(
                     }
                 }
             }
-        )
+        ) }
 
         if (gestureHint.isNotBlank()) {
             Column(
