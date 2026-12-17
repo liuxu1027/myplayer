@@ -1065,10 +1065,13 @@ fun PlayerScreen(
         val bufferScale = maxOf(1f, minOf(2f, kotlin.math.sqrt(4_000_000f / (baseWidthPx * baseHeightPx).coerceAtLeast(1f))))
         val bufferWidthPx = (baseWidthPx * bufferScale).toInt().coerceAtLeast(1)
         val bufferHeightPx = (baseHeightPx * bufferScale).toInt().coerceAtLeast(1)
-        LaunchedEffect(fileLoaded) {
-            // 文件加载完成重绑 Surface，逼 mpv 按新比例重画（手脑同步）
-            if (fileLoaded) {
+        var aspectRebound by remember(uri) { mutableStateOf(false) }
+        LaunchedEffect(fileLoaded, videoAspect, currentSurface) {
+            // 比例确认+文件加载+Surface就绪后重绑一次，逼 mpv 按新比例重画
+            if (fileLoaded && videoAspect > 0f && !aspectRebound) {
                 currentSurface?.let { surf ->
+                    aspectRebound = true
+                    delay(150)
                     player.setSurface(null)
                     delay(50)
                     player.setSurface(surf)
