@@ -150,10 +150,7 @@ class MainActivity : ComponentActivity() {
     var pendingPlayUri by mutableStateOf<String?>(null)
     var pipAspectRatio by mutableStateOf(android.util.Rational(16, 9))
     var pipPlaying by mutableStateOf(true)
-
-    private val pipAspectHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var pendingPipAspect: Runnable? = null
-    private var pendingPipRestore: Runnable? = null
+    var pipSourceRectHint: android.graphics.Rect? = null
 
     fun updatePipAspect(ratio: android.util.Rational) {
         val rawAspect = ratio.numerator.toFloat() / ratio.denominator
@@ -162,43 +159,21 @@ class MainActivity : ComponentActivity() {
         val aspect = rawAspect.coerceIn(0.42f, 2.39f)
         val width = 1000
         val height = (width / aspect).toInt().coerceIn(420, 2380)
-        val targetRatio = android.util.Rational(width, height)
-        pipAspectRatio = targetRatio
-        pendingPipAspect?.let { pipAspectHandler.removeCallbacks(it) }
-        pendingPipRestore?.let { pipAspectHandler.removeCallbacks(it) }
+        pipAspectRatio = android.util.Rational(width, height)
         refreshPipParams()
-        // 绕过部分 ROM（如 LG）对相同比例的去重/忽略：先微调 ±1px 触发重排，再恢复精确比例
-        if (pipMode && android.os.Build.VERSION.SDK_INT >= 26) {
-            val jitterHeight = if (height < 2380) height + 1 else height - 1
-            val jitterRatio = android.util.Rational(width, jitterHeight)
-            val jitterTask = Runnable {
-                if (pipMode && android.os.Build.VERSION.SDK_INT >= 26) {
-                    runCatching { setPictureInPictureParams(buildPipParams(this, jitterRatio, pipPlaying)) }
-                }
-            }
-            val restoreTask = Runnable {
-                if (pipMode && android.os.Build.VERSION.SDK_INT >= 26) {
-                    runCatching { setPictureInPictureParams(buildPipParams(this, targetRatio, pipPlaying)) }
-                }
-            }
-            pendingPipAspect = jitterTask
-            pendingPipRestore = restoreTask
-            pipAspectHandler.postDelayed(jitterTask, 150)
-            pipAspectHandler.postDelayed(restoreTask, 300)
-        }
     }
 
     // PiP 小窗按钮刷新：播放/暂停图标随状态变；进 PiP、切歌/暂停、画面比例变时都调
     fun refreshPipParams() {
         if (pipMode && android.os.Build.VERSION.SDK_INT >= 26) {
-            runCatching { setPictureInPictureParams(buildPipParams(this, pipAspectRatio, pipPlaying)) }
+            runCatching { setPictureInPictureParams(buildPipParams(this, pipAspectRatio, pipPlaying, pipSourceRectHint)) }
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (playerActive && !backgroundAudioActive && android.os.Build.VERSION.SDK_INT >= 26) {
-            enterPictureInPictureMode(buildPipParams(this, pipAspectRatio, pipPlaying))
+            enterPictureInPictureMode(buildPipParams(this, pipAspectRatio, pipPlaying, pipSourceRectHint))
         }
     }
 
@@ -223,9 +198,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        pendingPipAspect?.let { pipAspectHandler.removeCallbacks(it) }
-        pendingPipRestore?.let { pipAspectHandler.removeCallbacks(it) }
-        pipAspectHandler.removeCallbacksAndMessages(null)
         playerActive = false
         pipMode = false
         super.onDestroy()
