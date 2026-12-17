@@ -30,6 +30,10 @@ class MpvPlayer {
     var onFileLoaded: (() -> Unit)? = null
 
     private external fun nativeCreate(context: Context): Boolean
+    private external fun nativePrepareCaBundle(context: Context)
+
+    /** 后台预拼 CA 证书包（App 启动时调用），播放页同步初始化不卡。 */
+    fun prepareCaBundle(context: Context) = nativePrepareCaBundle(context.applicationContext)
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeLoad(uri: String)
     private external fun nativeAddSubtitle(path: String): Boolean

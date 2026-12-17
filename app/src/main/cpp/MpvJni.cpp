@@ -149,6 +149,13 @@ static std::string filesDirPath(JNIEnv *env, jobject context) {
     return path;
 }
 
+// App 启动时后台预拼 CA 证书包，播放页同步 initialize 时直接命中缓存不卡主线程
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_myplayer_player_MpvPlayer_nativePrepareCaBundle(JNIEnv *env, jobject, jobject context) {
+    std::string filesDir = filesDirPath(env, context);
+    if (!filesDir.empty()) buildSystemCaBundle(filesDir + "/ca-bundle.pem");
+}
+
 static void handleLogMessage(mpv_event_log_message *msg) {
     if (!msg || !msg->text) return;
     int prio = ANDROID_LOG_DEBUG;

@@ -760,6 +760,10 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         requestUnhide(privateUris.toList())
     }
     LaunchedEffect(Unit) {
+        // 后台预拼 CA 证书包，播放页同步初始化不卡主线程
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.example.myplayer.player.MpvPlayer().prepareCaBundle(context) }
+        }
         if (mediaPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
             refreshLibrary()
         } else permissionLauncher.launch(mediaPermissions)
