@@ -17,9 +17,14 @@ class MpvPlayer {
         init {
             System.loadLibrary("player")
         }
+        // 底层 g_mpv 是全局单例，initialized 必须全局共享：
+        // 切歌时新旧 MpvPlayer 实例交接，各自一份会状态对不上（长按倍速失效）
+        @Volatile var globalInitialized = false
     }
 
-    private var initialized = false
+    private var initialized: Boolean
+        get() = globalInitialized
+        set(value) { globalInitialized = value }
     private var pendingSurface: Surface? = null
 
     /**
