@@ -339,6 +339,12 @@ fun PlayerScreen(
         }
     }
     var landscape by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        when (playerPrefs.getString("default-orientation", "auto")) {
+            "landscape" -> { landscape = true; activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+            "portrait" -> { landscape = false; activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+        }
+    }
     // 横屏时屏幕高度只有约 360dp，弹窗内容限高 200dp 才能把标题和“完成”都露出来；竖屏保持 520dp
     val isLandscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     var loopEnabled by remember(uri) { mutableStateOf(false) }
@@ -1260,7 +1266,7 @@ fun PlayerScreen(
                 // 左上：平时三颗按钮（倍速/旋转/更多）；点 › 就在同一排展开成一排图标+文字选项（横竖屏一样，像参考图那排），5 秒后自动收回
                 val topRowScroll = rememberScrollState()
                 Row(
-                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp).fillMaxWidth().horizontalScroll(topRowScroll),
+                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp).fillMaxWidth().background(if (moreExpanded) Color.Black.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(14.dp)).padding(horizontal = 6.dp, vertical = 6.dp).horizontalScroll(topRowScroll),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -1853,19 +1859,16 @@ fun PlayerScreen(
                             }) { Text("恢复默认声音") }
                         }
                     } else if (tool == "倍速") {
-                        Text("播放倍速", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
-                        options.forEach { option ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                player.setProperty("speed", option.second)
-                                speedLabel = option.second
-                                playerPrefs.edit().putString("speed", option.second).apply()
-                                activeTool = null
-                            }.padding(vertical = 12.dp)) {
-                                Text(
-                                    option.first + if (option.second == speedLabel) " ✓" else "",
-                                    color = if (option.second == speedLabel) PlayerAccent else AppTheme.colors.text
-                                )
-                            }
+                        val speedValue = (speedLabel.toFloatOrNull() ?: 1f).coerceIn(0.25f, 3f)
+                        Text("播放倍速：${String.format(java.util.Locale.US, "%.2f", speedValue)}×", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+                        Slider(value = speedValue, onValueChange = { value ->
+                            speedLabel = String.format(java.util.Locale.US, "%.2f", value)
+                            player.setProperty("speed", speedLabel)
+                        }, valueRange = 0.25f..3f, steps = 54, onValueChangeFinished = {
+                            playerPrefs.edit().putString("speed", speedLabel).apply()
+                        })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("0.25×", color = Muted, fontSize = 11.sp); Text("3.0×", color = Muted, fontSize = 11.sp)
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         val adjustableLongPressSpeed = (longPressSpeed.toFloatOrNull() ?: 2f).coerceIn(1.5f, 8f)

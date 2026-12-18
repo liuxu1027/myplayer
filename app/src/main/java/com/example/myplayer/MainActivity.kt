@@ -302,7 +302,8 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         applyLibraryFilter()
     }
     fun setFolderHidden(folder: String, hidden: Boolean) {
-        hiddenFolders = if (hidden) hiddenFolders + folder else hiddenFolders - folder
+        hiddenFolders = if (hidden) hiddenFolders + folder
+            else hiddenFolders.filterNot { folder == it || folder.startsWith("$it/") }.toSet()
         libraryPrefs.edit().putStringSet("excluded_folders", hiddenFolders).apply()
         applyLibraryFilter()
     }
@@ -830,7 +831,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     }
 
     if (currentUri != null) {
-        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = currentQueue ?: library.filter { it.mime.startsWith("video/") }.map { it.uri }, onSelectMedia = { playUri(it, 0L, currentQueue) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, onBackgroundAudioChanged = { enabled -> (context as? MainActivity)?.let { act -> act.backgroundAudioActive = enabled } }, onPlayingChanged = { playing -> (context as? MainActivity)?.let { act -> act.pipPlaying = playing; act.refreshPipParams() } }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9), initialAspect = (allLibrary.firstOrNull { it.uri == currentUri } ?: library.firstOrNull { it.uri == currentUri })?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else 0f } ?: 0f)
+        PlayerScreen(uri = currentUri!!, onBack = { currentUri = null; resumePositionMs = 0L }, queue = currentQueue ?: sortMediaItems(library.filter { it.mime.startsWith("video/") }, libraryPrefs.getString("sort_mode", SORT_TITLE) ?: SORT_TITLE, libraryPrefs.getBoolean("sort_ascending", true)).map { it.uri }, onSelectMedia = { playUri(it, 0L, currentQueue) }, resumePositionMs = resumePositionMs, onVideoAspectChanged = { (context as? MainActivity)?.updatePipAspect(it) }, onBackgroundAudioChanged = { enabled -> (context as? MainActivity)?.let { act -> act.backgroundAudioActive = enabled } }, onPlayingChanged = { playing -> (context as? MainActivity)?.let { act -> act.pipPlaying = playing; act.refreshPipParams() } }, pipAspectRatio = activity?.pipAspectRatio ?: android.util.Rational(16, 9), initialAspect = (allLibrary.firstOrNull { it.uri == currentUri } ?: library.firstOrNull { it.uri == currentUri })?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else 0f } ?: 0f)
     } else {
         Scaffold(
             containerColor = Bg,
@@ -927,7 +928,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                         folders = ((allLibrary.map { it.folder }.toSet() + addedFolders) - removedFolders).sorted(),
                         hiddenFolders = hiddenFolders,
                         onBack = { settingsPage = "list" },
-                        onToggleHidden = { selected -> selected.forEach { folder -> setFolderHidden(folder, folder !in hiddenFolders) } },
+                        onToggleHidden = { selected -> val snapshot = hiddenFolders; selected.forEach { folder -> setFolderHidden(folder, folder !in snapshot) } },
                         onRemove = { selected -> selected.forEach { folder -> removeFolder(folder) } },
                         onAdd = { folderPicker.launch(null) },
                         onRefresh = { refreshLibrary() },
@@ -971,7 +972,8 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val choices = when (setting) {
             "解码方式" -> listOf("自动" to "auto-safe", "硬件解码" to "mediacodec-copy", "软件解码" to "no")
             "字幕设置" -> listOf("较小" to "0.8", "标准" to "1.0", "较大" to "1.3", "特大" to "1.6")
-            "播放速度" -> listOf("0.5×" to "0.5", "0.75×" to "0.75", "1.0×" to "1.0", "1.25×" to "1.25", "1.5×" to "1.5", "2.0×" to "2.0", "3.0×" to "3.0")
+            "播放速度" -> emptyList()
+            "默认播放方向" -> listOf("自动" to "auto", "横屏" to "landscape", "竖屏" to "portrait")
             "主题" -> listOf("深色" to THEME_DARK, "浅色线条" to THEME_LIGHT)
             else -> listOf("自动画面比例" to "no", "强制 16:9" to "16:9", "强制 4:3" to "4:3")
         }
@@ -979,6 +981,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             "解码方式" -> "hwdec"
             "字幕设置" -> "sub-scale"
             "播放速度" -> "speed"
+            "默认播放方向" -> "default-orientation"
             "主题" -> THEME_PREF_KEY
             else -> "video-aspect-override"
         }
@@ -990,6 +993,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val current = when (setting) {
             "主题" -> themeMode
             "播放速度" -> prefs.getString(prefKey, "1.0")
+            "默认播放方向" -> prefs.getString(prefKey, "auto")
             else -> prefs.getString(prefKey, null)
         }
         AlertDialog(
@@ -1016,6 +1020,13 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                         }
                     }
                     if (setting == "播放速度") {
+                        var speedValue by remember(setting) { mutableFloatStateOf((prefs.getString("speed", "1.0")?.toFloatOrNull() ?: 1f).coerceIn(0.25f, 3f)) }
+                        Text("当前：${String.format(java.util.Locale.US, "%.2f", speedValue)}×", color = AppTheme.colors.text, fontSize = 13.sp)
+                        Slider(value = speedValue, onValueChange = { speedValue = it }, valueRange = 0.25f..3f, steps = 54,
+                            onValueChangeFinished = { prefs.edit().putString("speed", String.format(java.util.Locale.US, "%.2f", speedValue)).apply() })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("0.25×", color = Muted, fontSize = 11.sp); Text("3.0×", color = Muted, fontSize = 11.sp)
+                        }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text("长按倍速（按住画面加速，松手恢复）", color = AppTheme.colors.text, fontSize = 13.sp)
                         Text("当前：${String.format(java.util.Locale.US, "%.1f", longPressSpeed)}×", color = AppTheme.colors.text, fontSize = 13.sp)
@@ -1354,6 +1365,7 @@ private fun HomeScreen(
                 Triple("◈", "硬件 / 软件解码", "解码方式"),
                 Triple("▤", "字幕设置", "字幕设置"),
                 Triple("◷", "播放速度", "播放速度"),
+                Triple("▱", "默认播放方向", "默认播放方向"),
                 Triple("⌘", "mpv.conf 高级参数", "高级设置"),
                 Triple("?", "帮助文档", "帮助文档")
             )
@@ -1516,13 +1528,16 @@ private fun HomeScreen(
 }
 
 
+private fun naturalKey(name: String): String =
+    Regex("\\d+").replace(name.lowercase()) { it.value.padStart(10, '0') }
+
 private fun sortMediaItems(items: List<LibraryMedia>, mode: String, ascending: Boolean): List<LibraryMedia> {
     return when (mode) {
         SORT_DATE -> if (ascending) items.sortedWith(compareBy<LibraryMedia> { it.modified }.thenBy { it.name.lowercase() })
             else items.sortedWith(compareByDescending<LibraryMedia> { it.modified }.thenBy { it.name.lowercase() })
         SORT_LENGTH -> if (ascending) items.sortedWith(compareBy<LibraryMedia> { it.duration }.thenBy { it.name.lowercase() })
             else items.sortedWith(compareByDescending<LibraryMedia> { it.duration }.thenBy { it.name.lowercase() })
-        else -> if (ascending) items.sortedBy { it.name.lowercase() } else items.sortedByDescending { it.name.lowercase() }
+        else -> if (ascending) items.sortedBy { naturalKey(it.name) } else items.sortedByDescending { naturalKey(it.name) }
     }
 }
 
@@ -1889,7 +1904,8 @@ private fun FileSection(
                 onMove = { showMoveDialog = true },
                 onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
                 onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
-                onClear = { selectedUris = emptySet() }
+                onClear = { selectedUris = emptySet() },
+                propertiesItem = media.firstOrNull { it.uri == selectedUris.firstOrNull() }
             )
         }
     }
@@ -2117,7 +2133,8 @@ private fun CategoryScreen(
                 onMove = { showMoveDialog = true },
                 onHide = { onHideMedia(selectedUris.toList()); selectedUris = emptySet() },
                 onDelete = { requestDelete(selectedUris.toList()); selectedUris = emptySet() },
-                onClear = { selectedUris = emptySet() }
+                onClear = { selectedUris = emptySet() },
+                propertiesItem = items.firstOrNull { it.uri == selectedUris.firstOrNull() }
             )
         }
     }
@@ -2392,18 +2409,36 @@ private fun SelectionBar(
     onMove: () -> Unit,
     onHide: (() -> Unit)? = null,
     onDelete: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    propertiesItem: LibraryMedia? = null
 ) {
+    var showProperties by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("已选 $count 项", color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        if (count == 1 && propertiesItem != null) Text("属性", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { showProperties = true }.padding(8.dp))
         if (count == 1) Text("改名", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onRename() }.padding(8.dp))
         Text("移入分类", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onMove() }.padding(8.dp))
         if (onHide != null) Text("隐藏", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onHide() }.padding(8.dp))
         Text("删除", color = Color(0xFFFF7777), fontSize = 13.sp, modifier = Modifier.clickable { onDelete() }.padding(8.dp))
         Text("✕", color = Muted, fontSize = 16.sp, modifier = Modifier.clickable { onClear() }.padding(8.dp))
+    }
+    if (showProperties && propertiesItem != null) {
+        val item = propertiesItem
+        AlertDialog(onDismissRequest = { showProperties = false }, title = { Text("媒体属性") },
+            text = { Column {
+                Text("名称：${item.name}", color = AppTheme.colors.text, fontSize = 13.sp)
+                Text("路径：${item.folder}", color = Muted, fontSize = 12.sp)
+                Text("大小：${if (item.size > 0) String.format(java.util.Locale.US, "%.1f MB", item.size / 1048576.0) else "未知"}", color = Muted, fontSize = 12.sp)
+                Text("时长：${formatMediaDuration(item.duration)}", color = Muted, fontSize = 12.sp)
+                if (item.width > 0 && item.height > 0) Text("分辨率：${item.width}×${item.height}", color = Muted, fontSize = 12.sp)
+                Text("类型：${item.mime}", color = Muted, fontSize = 12.sp)
+                if (item.modified > 0) Text("修改时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(item.modified * 1000))}", color = Muted, fontSize = 12.sp)
+            } },
+            confirmButton = { TextButton(onClick = { showProperties = false }) { Text("关闭") } },
+            containerColor = Panel, titleContentColor = AppTheme.colors.text, textContentColor = Muted)
     }
 }
 
@@ -2675,7 +2710,7 @@ private fun FolderPickerPage(
                 items(folders, key = { it }) { folder ->
                     val hidden = folder in hiddenFolders
                     Row(
-                        Modifier.fillMaxWidth().clickable { selected = if (folder in selected) selected - folder else selected + folder }.padding(vertical = 12.dp),
+                        Modifier.fillMaxWidth().clickable { if (hidden) onToggleHidden(setOf(folder)) else selected = if (folder in selected) selected - folder else selected + folder }.padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(checked = folder in selected, onCheckedChange = { checked -> selected = if (checked) selected + folder else selected - folder }, colors = CheckboxDefaults.colors(checkedColor = Accent, uncheckedColor = Muted))
@@ -2697,7 +2732,7 @@ private fun FolderPickerPage(
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Text("添加", color = Accent, fontSize = 15.sp, modifier = Modifier.clickable { onAdd() }.padding(10.dp))
-            Text("隐藏", color = if (selected.isEmpty()) Muted else Accent, fontSize = 15.sp, modifier = Modifier.clickable(enabled = selected.isNotEmpty()) { onToggleHidden(selected); selected = emptySet() }.padding(10.dp))
+            Text("隐藏/恢复", color = if (selected.isEmpty()) Muted else Accent, fontSize = 15.sp, modifier = Modifier.clickable(enabled = selected.isNotEmpty()) { onToggleHidden(selected); selected = emptySet() }.padding(10.dp))
             Text("移除", color = if (selected.isEmpty()) Muted else Accent, fontSize = 15.sp, modifier = Modifier.clickable(enabled = selected.isNotEmpty()) { onRemove(selected); selected = emptySet() }.padding(10.dp))
         }
     }
