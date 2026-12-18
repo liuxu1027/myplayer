@@ -1022,10 +1022,14 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     if (setting == "播放速度") {
                         var speedValue by remember(setting) { mutableFloatStateOf((prefs.getString("speed", "1.0")?.toFloatOrNull() ?: 1f).coerceIn(0.25f, 3f)) }
                         Text("当前：${String.format(java.util.Locale.US, "%.2f", speedValue)}×", color = AppTheme.colors.text, fontSize = 13.sp)
-                        Slider(value = speedValue, onValueChange = { speedValue = it }, valueRange = 0.25f..3f, steps = 54,
+                        Slider(value = speedValue, onValueChange = { speedValue = it }, valueRange = 0.25f..3f,
                             onValueChangeFinished = { prefs.edit().putString("speed", String.format(java.util.Locale.US, "%.2f", speedValue)).apply() })
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("0.25×", color = Muted, fontSize = 11.sp); Text("3.0×", color = Muted, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("0.25×", color = Muted, fontSize = 11.sp)
+                            Text("恢复", color = Accent, fontSize = 12.sp, modifier = Modifier.clickable {
+                                speedValue = 1f; prefs.edit().putString("speed", "1.0").apply()
+                            }.padding(6.dp))
+                            Text("3.0×", color = Muted, fontSize = 11.sp)
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text("长按倍速（按住画面加速，松手恢复）", color = AppTheme.colors.text, fontSize = 13.sp)

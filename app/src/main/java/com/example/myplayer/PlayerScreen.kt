@@ -343,6 +343,7 @@ fun PlayerScreen(
         when (playerPrefs.getString("default-orientation", "auto")) {
             "landscape" -> { landscape = true; activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
             "portrait" -> { landscape = false; activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+            else -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
         }
     }
     // 横屏时屏幕高度只有约 360dp，弹窗内容限高 200dp 才能把标题和“完成”都露出来；竖屏保持 520dp
@@ -1510,6 +1511,7 @@ fun PlayerScreen(
             }
             HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .18f))
             Text(displayName, color = AppTheme.colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            PlayerInfoRow("路径", android.net.Uri.decode(uri))
             PlayerInfoRow("媒体类型", mediaMime.ifBlank { "未知" })
             PlayerInfoRow("视频编码", videoCodec.ifBlank { "读取中 / 不可用" })
             PlayerInfoRow("视频分辨率", if (videoWidth > 0 && videoHeight > 0) "${videoWidth} × ${videoHeight}" else "读取中 / 不可用")
@@ -1538,12 +1540,14 @@ fun PlayerScreen(
                 }
             }
             val clipboard = LocalClipboardManager.current
+            var debugExpanded by remember { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("调试日志", color = PlayerAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text("复制", color = PlayerAccent, fontSize = 12.sp,
+                Text(if (debugExpanded) "调试日志 ▾" else "调试日志 ▸", color = PlayerAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).clickable { debugExpanded = !debugExpanded }.padding(vertical = 6.dp))
+                if (debugExpanded) Text("复制", color = PlayerAccent, fontSize = 12.sp,
                     modifier = Modifier.clickable { clipboard.setText(AnnotatedString(debugLogs)) }.padding(6.dp))
             }
-            Text(
+            if (debugExpanded) Text(
                 debugLogs.ifBlank { "暂无日志" },
                 color = AppTheme.colors.text.copy(alpha = 0.85f),
                 fontSize = 10.sp,
@@ -1864,11 +1868,16 @@ fun PlayerScreen(
                         Slider(value = speedValue, onValueChange = { value ->
                             speedLabel = String.format(java.util.Locale.US, "%.2f", value)
                             player.setProperty("speed", speedLabel)
-                        }, valueRange = 0.25f..3f, steps = 54, onValueChangeFinished = {
+                        }, valueRange = 0.25f..3f, onValueChangeFinished = {
                             playerPrefs.edit().putString("speed", speedLabel).apply()
                         })
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("0.25×", color = Muted, fontSize = 11.sp); Text("3.0×", color = Muted, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("0.25×", color = Muted, fontSize = 11.sp)
+                            Text("恢复", color = PlayerAccent, fontSize = 12.sp, modifier = Modifier.clickable {
+                                speedLabel = "1.0"; player.setProperty("speed", "1.0")
+                                playerPrefs.edit().putString("speed", "1.0").apply()
+                            }.padding(6.dp))
+                            Text("3.0×", color = Muted, fontSize = 11.sp)
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         val adjustableLongPressSpeed = (longPressSpeed.toFloatOrNull() ?: 2f).coerceIn(1.5f, 8f)
