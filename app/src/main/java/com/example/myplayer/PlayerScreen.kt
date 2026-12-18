@@ -915,7 +915,6 @@ fun PlayerScreen(
                     onLongPress = {
                         if (latestPlaying && !longPressBoosting) {
                             longPressBoosting = true
-                            android.util.Log.i("MyPlayerSpeed", "longPress speedLabel=" + latestSpeedLabel + " longPressSpeed=" + latestLongPressSpeed + " mpvSpeed=" + player.numericProperty("speed"))
                             player.setProperty("speed", latestLongPressSpeed)
                             gestureHint = "${latestLongPressSpeed.removeSuffix(".0")}× 倍速播放"
                         }

@@ -20,6 +20,7 @@ class MpvPlayer {
         // 底层 g_mpv 是全局单例，initialized 必须全局共享：
         // 切歌时新旧 MpvPlayer 实例交接，各自一份会状态对不上（长按倍速失效）
         @Volatile var globalInitialized = false
+        @Volatile var owner: MpvPlayer? = null
     }
 
     private var initialized: Boolean
@@ -74,6 +75,7 @@ class MpvPlayer {
     }
 
     fun initialize(context: Context): Boolean {
+        owner = this
         if (initialized) return true
         initialized = nativeCreate(context.applicationContext)
         if (initialized) pendingSurface?.let { nativeSetSurface(it) }
@@ -153,6 +155,9 @@ class MpvPlayer {
     fun lastError(): String = if (initialized) nativeGetLastError() else ""
 
     fun release() {
+        // 切歌交接：旧实例的 release 不能清掉新实例的句柄/状态
+        if (owner !== this) return
+        owner = null
         // Clear callbacks before native teardown; already-posted main-thread
         // notifications then become harmless no-ops.
         onEofReached = null
