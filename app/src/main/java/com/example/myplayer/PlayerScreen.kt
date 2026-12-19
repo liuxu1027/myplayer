@@ -100,6 +100,7 @@ fun PlayerScreen(
             uri.substringAfterLast('/').substringBefore('?').removeSuffix(".myhide").ifBlank { "媒体播放" }
         )
     }
+    var realPath by remember(uri) { mutableStateOf(android.net.Uri.decode(uri).removePrefix("file://")) }
     LaunchedEffect(uri) {
         val resolved = withContext(Dispatchers.IO) {
             runCatching {
@@ -107,6 +108,13 @@ fun PlayerScreen(
             }.getOrNull()
         }
         if (resolved != null) displayName = resolved.removeSuffix(".myhide").ifBlank { "媒体播放" }
+        // 路径行显示真实文件路径，不显示 content:// 内部地址（查不到时保留上面的兜底）
+        val dataPath = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(android.provider.MediaStore.MediaColumns.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+        }
+        if (!dataPath.isNullOrBlank()) realPath = dataPath
     }
     BackHandler(enabled = true) { onBack() }
 
@@ -734,10 +742,25 @@ fun PlayerScreen(
         if (!readSubtitleAutoLoad(context)) return@LaunchedEffect
         val folders = readSubtitleFolderUris(context)
         if (folders.isEmpty()) return@LaunchedEffect
-        delay(1200)
+        // 等视频真正加载完再加字幕：固定等 1.2 秒时，大文件还没加载好，
+        // sub-add 会被 mpv 拒掉且静默失败（手动选能成就是因为那时已加载完）。
+        val loaded = withTimeoutOrNull(30_000L) {
+            androidx.compose.runtime.snapshotFlow { fileLoaded }.first { it }
+        } ?: false
+        if (!loaded) return@LaunchedEffect
         if (externalSubtitleName.isNotBlank()) return@LaunchedEffect
+        // 不能用这里捕获的 videoBaseName：它是在 displayName 异步查询完成前算的，
+        // content:// 地址时只是末尾的数字 ID（如 1017447），拿它匹配永远找不到同名字幕。
+        // 手动选字幕能成，是因为选字幕窗口打开时重新算了 videoBaseName。
+        val baseName = withContext(Dispatchers.IO) {
+            val resolved = runCatching {
+                context.contentResolver.query(android.net.Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()?.removeSuffix(".myhide")
+            val name = if (!resolved.isNullOrBlank()) resolved else displayName
+            name.substringBeforeLast('.', name)
+        }
         val match = withContext(Dispatchers.IO) {
-            findBestSubtitleMatch(listSubtitleFiles(context, folders), videoBaseName)
+            findBestSubtitleMatch(listSubtitleFiles(context, folders), baseName)
         }
         if (match == null) return@LaunchedEffect
         if (externalSubtitleName.isNotBlank()) return@LaunchedEffect
@@ -1511,7 +1534,7 @@ fun PlayerScreen(
             }
             HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .18f))
             Text(displayName, color = AppTheme.colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-            PlayerInfoRow("路径", android.net.Uri.decode(uri))
+            PlayerInfoRow("路径", realPath)
             PlayerInfoRow("媒体类型", mediaMime.ifBlank { "未知" })
             PlayerInfoRow("视频编码", videoCodec.ifBlank { "读取中 / 不可用" })
             PlayerInfoRow("视频分辨率", if (videoWidth > 0 && videoHeight > 0) "${videoWidth} × ${videoHeight}" else "读取中 / 不可用")
