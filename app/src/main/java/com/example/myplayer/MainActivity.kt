@@ -151,23 +151,6 @@ class MainActivity : ComponentActivity() {
     var pipAspectRatio by mutableStateOf(android.util.Rational(16, 9))
     var pipPlaying by mutableStateOf(true)
     var pipSourceRectHint: android.graphics.Rect? = null
-    // 提示框捕获时的画面比例；切视频后形状不匹配的旧提示框不再下发，
-    // 避免部分 ROM（MIUI 等）按 hint 形状定窗、压过 setAspectRatio
-    var pipSourceRectHintAspect: Float = 0f
-    // 上次“成功下发”的小窗参数（比例、播放态、是否带提示框）。
-    // 下发被丢弃/异常吞掉时记录不更新，下一次 refreshPipParams 自动重试，保证最终收敛
-    private var lastPushedPipKey: Triple<android.util.Rational, Boolean, Boolean>? = null
-
-    private fun hintMatchesAspect(): Boolean {
-        val hintAspect = pipSourceRectHintAspect
-        if (hintAspect <= 0f) return true
-        val ratio = pipAspectRatio.numerator.toFloat() / pipAspectRatio.denominator
-        return kotlin.math.abs(hintAspect - ratio) <= 0.02f * hintAspect
-    }
-
-    // 进入小窗/下发参数共用：只返回形状仍匹配当前比例的提示框
-    fun usablePipSourceRectHint(): android.graphics.Rect? =
-        pipSourceRectHint?.takeIf { !it.isEmpty && hintMatchesAspect() }
 
     fun updatePipAspect(ratio: android.util.Rational) {
         val rawAspect = ratio.numerator.toFloat() / ratio.denominator
@@ -176,61 +159,21 @@ class MainActivity : ComponentActivity() {
         val aspect = rawAspect.coerceIn(0.42f, 2.39f)
         val width = 1000
         val height = (width / aspect).toInt().coerceIn(420, 2380)
-        val newRatio = android.util.Rational(width, height)
-        val changed = newRatio != pipAspectRatio
-        pipAspectRatio = newRatio
+        pipAspectRatio = android.util.Rational(width, height)
         refreshPipParams()
-        // 比例真变化且小窗正在显示时，核对系统是否照做（部分 ROM 忽略换向等更新）
-        if (changed && pipMode) schedulePipShapeCheck()
     }
 
     // PiP 小窗按钮刷新：播放/暂停图标随状态变；进 PiP、切歌/暂停、画面比例变时都调
     fun refreshPipParams() {
         if (pipMode && android.os.Build.VERSION.SDK_INT >= 26) {
-            val hint = usablePipSourceRectHint()
-            val key = Triple(pipAspectRatio, pipPlaying, hint != null)
-            // 参数已一致就不重复下发：同值重发会引发布局抖动
-            if (key == lastPushedPipKey) return
-            runCatching { setPictureInPictureParams(buildPipParams(this, pipAspectRatio, pipPlaying, hint)) }
-                .onSuccess { lastPushedPipKey = key }
+            runCatching { setPictureInPictureParams(buildPipParams(this, pipAspectRatio, pipPlaying, pipSourceRectHint)) }
         }
-    }
-
-    // —— 小窗形状兜底 ——
-    // 普通 setAspectRatio 允许在小窗显示期间更新，但部分 ROM/版本会忽略
-    // （横竖互换的更新尤甚）。发出更新后延时核对窗口实际宽高比；
-    // 若系统没照做，就退小窗并立即重进——进入小窗时的宽高比系统必然接受。
-    // 代价：被忽略的场景会出现一次“回全屏再缩回”的转场。
-    private var pipShapeCheckPending = false
-    private var pendingPipReenter = false
-
-    private fun schedulePipShapeCheck() {
-        if (pipShapeCheckPending) return
-        pipShapeCheckPending = true
-        window.decorView.postDelayed({
-            pipShapeCheckPending = false
-            if (!pipMode || isFinishing || !playerActive) return@postDelayed
-            val w = window.decorView.width
-            val h = window.decorView.height
-            if (w <= 0 || h <= 0) return@postDelayed
-            val want = pipAspectRatio.numerator.toFloat() / pipAspectRatio.denominator
-            val got = w.toFloat() / h
-            if (kotlin.math.abs(got - want) > 0.09f * want) {
-                pendingPipReenter = true
-                // Activity 没有 exitPictureInPictureMode() 公共 API（android-35 已核实不存在）：
-                // 把自己的任务带回前台，小窗即放大回全屏、退出 PiP
-                runCatching {
-                    startActivity(android.content.Intent(this, MainActivity::class.java)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                }
-            }
-        }, 700)
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (playerActive && !backgroundAudioActive && android.os.Build.VERSION.SDK_INT >= 26) {
-            enterPictureInPictureMode(buildPipParams(this, pipAspectRatio, pipPlaying, usablePipSourceRectHint()))
+            enterPictureInPictureMode(buildPipParams(this, pipAspectRatio, pipPlaying, pipSourceRectHint))
         }
     }
 
@@ -266,19 +209,7 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipMode = isInPictureInPictureMode
-        if (isInPictureInPictureMode) {
-            // 进入小窗强制下发一次当前参数（清去重记录），保证窗形/按钮立即与状态一致
-            lastPushedPipKey = null
-            refreshPipParams()
-        } else if (pendingPipReenter) {
-            // 形状兜底：刚为重建窗形退出小窗，紧接着按新比例重进
-            pendingPipReenter = false
-            window.decorView.postDelayed({
-                if (playerActive && !isFinishing && android.os.Build.VERSION.SDK_INT >= 26) {
-                    runCatching { enterPictureInPictureMode(buildPipParams(this, pipAspectRatio, pipPlaying, usablePipSourceRectHint())) }
-                }
-            }, 150)
-        }
+        if (isInPictureInPictureMode) refreshPipParams()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
