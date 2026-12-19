@@ -771,7 +771,6 @@ fun PlayerScreen(
             player.play(uri)
         }
         var lastPersistMs = 0L
-        var lastReportedAspect = 0f
         var tick = 0
         var wasEof = false
         val isNetworkSource = uri.startsWith("http://", ignoreCase = true) ||
@@ -809,11 +808,10 @@ fun PlayerScreen(
             val aspect = player.videoAspect()
             if (aspect.isFinite() && aspect in 0.3..3.0) {
                 videoAspect = aspect.toFloat()
-                if (aspect.toFloat() != lastReportedAspect) {
-                    lastReportedAspect = aspect.toFloat()
-                    if (android.os.Build.VERSION.SDK_INT >= 26) {
-                        onVideoAspectChanged(android.util.Rational((aspect * 1000).toInt(), 1000))
-                    }
+                // 每轮都上报，由 MainActivity 按“已生效参数”去重：
+                // 切歌瞬间的单次上报若被丢（pipMode 竞态/异常被吞），下一轮 500ms 内自动补发
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    onVideoAspectChanged(android.util.Rational((aspect * 1000).toInt(), 1000))
                 }
             }
             if (infoPanelVisible) {
@@ -1184,7 +1182,11 @@ fun PlayerScreen(
                     }
                     val rect = android.graphics.Rect()
                     if (view.getGlobalVisibleRect(rect) && !rect.isEmpty) {
-                        (activity as? MainActivity)?.pipSourceRectHint = rect
+                        (activity as? MainActivity)?.let { act ->
+                            act.pipSourceRectHint = rect
+                            // 同步记下捕获时的画面比例：切视频后形状不匹配的旧提示框不再下发
+                            act.pipSourceRectHintAspect = videoAspect
+                        }
                     }
                 }
             }
@@ -1477,7 +1479,7 @@ fun PlayerScreen(
                     FloatingPlayerButton("▣", "画中画") {
                         if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { act ->
                             val builder = android.app.PictureInPictureParams.Builder().setAspectRatio(pipAspectRatio)
-                            (act as? MainActivity)?.pipSourceRectHint?.takeIf { !it.isEmpty }?.let { builder.setSourceRectHint(it) }
+                            (act as? MainActivity)?.usablePipSourceRectHint()?.let { builder.setSourceRectHint(it) }
                             act.enterPictureInPictureMode(builder.build())
                         }
                     }
