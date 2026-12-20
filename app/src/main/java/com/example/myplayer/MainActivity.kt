@@ -329,9 +329,10 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
     }
     fun refreshLibrary() {
         if (scanning) return
+        // 同步置位再 launch：放协程里设的话连点两次都过得了防重入检查
+        scanning = true
+        scanMessage = "正在扫描媒体库…"
         scope.launch {
-                        scanning = true
-            scanMessage = "正在扫描媒体库…"
             try {
             withContext(Dispatchers.IO) {
                 val roots = mutableListOf(Environment.getExternalStorageDirectory().absolutePath)

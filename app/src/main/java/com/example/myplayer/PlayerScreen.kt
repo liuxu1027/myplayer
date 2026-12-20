@@ -170,14 +170,14 @@ fun PlayerScreen(
     var bufferingPercent by remember(uri) { mutableIntStateOf(0) }
     var loadFailed by remember(uri) { mutableStateOf(false) }
     var videoAspect by remember(uri) { mutableFloatStateOf(initialAspect) } // 媒体库宽高预置，切换瞬间比例就对；0=未知等轮询
-    var videoWidth by remember { mutableIntStateOf(0) }
-    var videoHeight by remember { mutableIntStateOf(0) }
-    var videoFps by remember { mutableFloatStateOf(0f) }
-    var videoBitrate by remember { mutableLongStateOf(-1L) }
-    var videoCodec by remember { mutableStateOf("") }
-    var tracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
+    var videoWidth by remember(uri) { mutableIntStateOf(0) }
+    var videoHeight by remember(uri) { mutableIntStateOf(0) }
+    var videoFps by remember(uri) { mutableFloatStateOf(0f) }
+    var videoBitrate by remember(uri) { mutableLongStateOf(-1L) }
+    var videoCodec by remember(uri) { mutableStateOf("") }
+    var tracks by remember(uri) { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var infoPanelVisible by remember { mutableStateOf(false) }
-    var fileSize by remember { mutableLongStateOf(-1L) }
+    var fileSize by remember(uri) { mutableLongStateOf(-1L) }
     // S-07：getType 同样是 Binder 调用，挪到 IO 线程异步取
     var mediaMime by remember(uri) { mutableStateOf("") }
     LaunchedEffect(uri) {
@@ -377,7 +377,16 @@ fun PlayerScreen(
     val previewCache = remember(uri) { mutableMapOf<Int, android.graphics.Bitmap>() }
     val previewMutex = remember { Mutex() }
     DisposableEffect(uri) {
-        onDispose { runCatching { previewRetrieverHolder[0]?.release() } }
+        onDispose {
+            // 抽帧在 IO 持 previewMutex 用同一个 retriever，这里不能直接 release 并发释放；
+            // 拿得到锁就当场放，拿不到就排队等抽帧结束再放
+            val holder = previewRetrieverHolder
+            if (previewMutex.tryLock()) {
+                runCatching { holder[0]?.release() }; holder[0] = null; previewMutex.unlock()
+            } else {
+                scope.launch { previewMutex.withLock { runCatching { holder[0]?.release() }; holder[0] = null } }
+            }
+        }
     }
     var aspectMode by remember { mutableIntStateOf(0) }
     var moreExpanded by remember { mutableStateOf(false) }
@@ -420,7 +429,11 @@ fun PlayerScreen(
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var seekPreview by remember { mutableFloatStateOf(-1f) }
     // 预览抽帧：进度条拖动与横滑快进共用。拖动中每 150ms 抽一帧跟手指走（允许慢一截），不等停顿
-    LaunchedEffect(scrubbing, seekPreview >= 0f) {
+    val latestUri by rememberUpdatedState(uri)
+    LaunchedEffect(uri, scrubbing, seekPreview >= 0f) {
+        val effectUri = uri
+        // 空闲清掉旧帧：否则下一次横滑/拖动第一帧显示上次最后一帧
+        if (!scrubbing && seekPreview < 0f) { scrubPreviewBitmap = null; return@LaunchedEffect }
         while (scrubbing || seekPreview >= 0f) {
             val target = if (scrubbing) scrubPreviewTime else seekPreview
             if (target >= 0f) {
@@ -443,7 +456,7 @@ fun PlayerScreen(
                             }.getOrNull()
                         }
                     }
-                    if (bitmap != null) {
+                    if (bitmap != null && latestUri == effectUri) {
                         if (previewCache.size >= 24) previewCache.remove(previewCache.keys.first())
                         previewCache[bucket] = bitmap
                         scrubPreviewBitmap = bitmap
@@ -537,14 +550,19 @@ fun PlayerScreen(
         val d = latestDuration
         if (p > 0f) {
             val prefs = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-            prefs.edit().putString("uri", uri).putString("name", displayName)
+            // displayName 异步查回前是数字 ID 兜底名，别拿它覆盖已存的真实文件名
+            val historyName = if (displayName.all { it.isDigit() }) {
+                readPlaybackHistory(prefs.getString("items", "[]")).firstOrNull { it.uri == uri }?.name
+                    ?.takeIf { it.isNotBlank() } ?: displayName
+            } else displayName
+            prefs.edit().putString("uri", uri).putString("name", historyName)
                 .putFloat("position", p).putFloat("duration", d).apply()
             val oldHistory = runCatching { org.json.JSONArray(prefs.getString("items", "[]") ?: "[]") }.getOrDefault(org.json.JSONArray())
             val rest = (0 until oldHistory.length()).mapNotNull { oldHistory.optJSONObject(it) }
                 .filter { it.optString("uri") != uri }
                 .sortedByDescending { it.optLong("updated", 0L) }
             val newHistory = org.json.JSONArray()
-                .put(org.json.JSONObject().put("uri", uri).put("name", displayName).put("position", p).put("duration", d).put("updated", System.currentTimeMillis()))
+                .put(org.json.JSONObject().put("uri", uri).put("name", historyName).put("position", p).put("duration", d).put("updated", System.currentTimeMillis()))
             rest.take(29).forEach { newHistory.put(it) }
             prefs.edit().putString("items", newHistory.toString()).apply()
         }
@@ -554,11 +572,19 @@ fun PlayerScreen(
         if (playing) eofNotice = false else saveHistory()
     }
     // 后台保活：播放器打开期间前台服务一直跑着（锁屏/切后台不被系统杀）；退出播放器时停掉
-    LaunchedEffect(playing, uri) {
+    // displayName 必须进 key：它异步查回（S2 挪 IO 后），不进 key 通知标题会停在数字 ID
+    LaunchedEffect(playing, uri, displayName) {
         PlaybackControl.title = displayName
         PlaybackControl.isPlaying = playing
         startOrUpdatePlaybackService(context)
         onPlayingChanged(playing)
+    }
+    // 同上：初始化时 displayName 多半还是数字 ID，mkv/webm 强制软解判断落空；
+    // 真实文件名查回后补设一次（一般在加载完成前，解码器切换无感）
+    LaunchedEffect(displayName, ready) {
+        if (ready && displayName.substringAfterLast('.', "").lowercase() in listOf("mkv", "webm")) {
+            player.setProperty("hwdec", "no")
+        }
     }
     // Android 13+ 通知权限：只问一次；不授权也能播，只是通知栏看不到控制条
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -768,7 +794,7 @@ fun PlayerScreen(
     }
 
     // 选字幕窗口打开时（或切歌后）列出已设文件夹里的全部字幕，同名排前面
-    LaunchedEffect(subtitleFilePickerMode, uri) {
+    LaunchedEffect(subtitleFilePickerMode, uri, videoBaseName) {
         if (!subtitleFilePickerMode) { subtitleFiles = null; return@LaunchedEffect }
         subtitleFiles = withContext(Dispatchers.IO) {
             sortSubtitleFiles(listSubtitleFiles(context, readSubtitleFolderUris(context)), videoBaseName)
@@ -782,8 +808,11 @@ fun PlayerScreen(
 
     // 加载超时判定：20 秒还没拿到时长，判定加载失败并显示 mpv 错误
     LaunchedEffect(uri) {
+        // 切集清零：否则进度条/时长残留上一集，加载失败判定也失效
+        position = 0f
+        duration = 0f
         delay(20_000)
-        if (duration <= 0f) loadFailed = true
+        if (!fileLoaded) loadFailed = true
     }
 
     LaunchedEffect(ready, surfaceReady, uri) {
@@ -817,8 +846,10 @@ fun PlayerScreen(
                 val now = System.currentTimeMillis()
                 if (now - lastPersistMs >= 5000L) {
                     lastPersistMs = now
-                    context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
-                        .putString("uri", uri).putString("name", displayName).putFloat("position", p.toFloat())
+                    val persistEdit = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
+                        .putString("uri", uri).putFloat("position", p.toFloat())
+                    if (!displayName.all { it.isDigit() }) persistEdit.putString("name", displayName)
+                    persistEdit
                         .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
                 }
             }
@@ -874,7 +905,14 @@ fun PlayerScreen(
                 resumePositionMs / 1000f
             } else {
                 val recent = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE)
-                if (recent.getString("uri", null) == uri) recent.getFloat("position", 0f) else 0f
+                // 不只认最近一条：播放记录里有这个 uri 就续播（列表打开也一样）；
+                // 最近一条每 5 秒落盘、比记录新，是它时优先用它
+                val item = readPlaybackHistory(recent.getString("items", "[]")).firstOrNull { it.uri == uri }
+                val isRecent = recent.getString("uri", null) == uri
+                val savedPosition = if (isRecent) recent.getFloat("position", 0f) else item?.position ?: 0f
+                val savedDuration = if (isRecent) recent.getFloat("duration", 0f) else item?.duration ?: 0f
+                // 已播到结尾附近的不续，免得打开就触发播完切下一集
+                if (savedDuration > 0f && savedPosition >= savedDuration - 10f) 0f else savedPosition
             }
             if (resumeAtSec > 5f) {
                 val loaded = withTimeoutOrNull(30_000L) {
@@ -1035,6 +1073,7 @@ fun PlayerScreen(
                                 // 放弃本次手势，避免拖进度条时同时触发手势快进/音量。
                                 if (change.isConsumed) return@awaitEachGesture
                                 mode = if (kotlin.math.abs(total.x) >= kotlin.math.abs(total.y)) 1 else 2
+                                if (mode == 1) scrubPreviewBitmap = null
                                 // 开始拖动：取消长按倍速，转成拖动手势
                                 if (longPressBoosting) {
                                     longPressBoosting = false
@@ -1456,7 +1495,7 @@ fun PlayerScreen(
                             }
                             Slider(
                                 value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
-                                onValueChange = { position = it; scrubbing = true; scrubPreviewTime = it },
+                                onValueChange = { if (!scrubbing) scrubPreviewBitmap = null; position = it; scrubbing = true; scrubPreviewTime = it },
                                 onValueChangeFinished = {
                                     player.seekTo(position.toDouble())
                                     scrubbing = false
