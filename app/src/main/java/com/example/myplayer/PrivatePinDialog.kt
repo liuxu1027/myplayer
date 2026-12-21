@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -151,12 +152,12 @@ fun PrivatePinDialog(
 
     val isSettingNewPin = step == "setup_first" || step == "setup_second"
     val title = when (step) {
-        "verify_old" -> "输入旧 PIN"
-        "setup_first" -> "设置新 PIN"
-        "setup_second" -> "再次输入新 PIN"
-        else -> "输入 PIN"
+        "verify_old" -> stringResource(R.string.player_enter_old_pin)
+        "setup_first" -> stringResource(R.string.player_set_new_pin)
+        "setup_second" -> stringResource(R.string.player_reenter_new_pin)
+        else -> stringResource(R.string.player_enter_pin)
     }
-    val label = if (isSettingNewPin) "6–8 位数字 PIN" else "4–8 位数字 PIN"
+    val label = if (isSettingNewPin) stringResource(R.string.player_pin_6_to_8_digits) else stringResource(R.string.player_pin_4_to_8_digits)
     val err = error
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -179,7 +180,7 @@ fun PrivatePinDialog(
                 if (step == "verify" && onForgotPin != null) {
                     Spacer(Modifier.height(4.dp))
                     TextButton(onClick = onForgotPin, contentPadding = PaddingValues(0.dp)) {
-                        Text("忘记 PIN", color = Muted, fontSize = 12.sp)
+                        Text(stringResource(R.string.player_forgot_pin), color = Muted, fontSize = 12.sp)
                     }
                 }
             }
@@ -195,13 +196,13 @@ fun PrivatePinDialog(
                                     step = "setup_first"
                                     firstPin = ""
                                     input = ""
-                                    error = if (mode == "verify") "旧 PIN 已验证，请设置新的 6–8 位 PIN" else null
+                                    error = if (mode == "verify") context.getString(R.string.player_old_pin_verified) else null
                                 } else onSuccess()
                             } else {
                                 val remaining = pinLockoutRemainingMs(context)
                                 error = if (remaining > 0L) {
                                     "尝试次数过多，请等待 " + ((remaining + 999L) / 1000L) + " 秒后重试"
-                                } else if (step == "verify_old") "旧 PIN 不正确" else "PIN 不正确"
+                                } else if (step == "verify_old") context.getString(R.string.player_old_pin_incorrect) else context.getString(R.string.player_pin_incorrect)
                                 input = ""
                             }
                         }
@@ -213,7 +214,7 @@ fun PrivatePinDialog(
                                 writePinHash(context, hashPin(input))
                                 onSuccess()
                             } else {
-                                error = "两次输入不一致，请重新输入"
+                                error = context.getString(R.string.player_pin_mismatch)
                                 input = ""
                                 firstPin = ""
                                 step = "setup_first"
@@ -221,9 +222,9 @@ fun PrivatePinDialog(
                         }
                     }
                 }
-            ) { Text(if (step == "setup_first") "下一步" else if (step == "setup_second") "完成" else "确认", color = Accent) }
+            ) { Text(if (step == "setup_first") stringResource(R.string.player_next_step) else if (step == "setup_second") stringResource(R.string.player_done) else stringResource(R.string.player_confirm), color = Accent) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.player_cancel)) } },
         containerColor = Panel,
         titleContentColor = AppTheme.colors.text,
         textContentColor = Muted

@@ -111,8 +111,8 @@ class PlaybackService : Service() {
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(CHANNEL_ID, "正在播放", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "播放器后台保活与控制"
+            val channel = NotificationChannel(CHANNEL_ID, getString(R.string.player_now_playing), NotificationManager.IMPORTANCE_LOW).apply {
+                description = getString(R.string.player_playback_channel_description)
                 setShowBadge(false)
             }
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
@@ -141,13 +141,13 @@ class PlaybackService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(PlaybackControl.title.ifBlank { "MyPlayer" })
-            .setContentText(if (playing) "正在播放" else "已暂停")
+            .setContentText(if (playing) getString(R.string.player_now_playing) else getString(R.string.player_paused))
             .setContentIntent(openPlayerIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "暂停" else "继续", actionIntent(ACTION_TOGGLE))
-            .addAction(android.R.drawable.ic_media_next, "下一曲", actionIntent(ACTION_NEXT))
+            .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) getString(R.string.player_pause) else getString(R.string.player_resume), actionIntent(ACTION_TOGGLE))
+            .addAction(android.R.drawable.ic_media_next, getString(R.string.player_next_track), actionIntent(ACTION_NEXT))
             .build()
     }
 }

@@ -34,15 +34,15 @@ fun buildPipParams(
         val actions = listOf(
             RemoteAction(
                 Icon.createWithResource(context, android.R.drawable.ic_media_previous),
-                "上一曲", "上一曲", pipActionIntent(context, PlaybackService.ACTION_PREV)
+                context.getString(R.string.player_previous_track), context.getString(R.string.player_previous_track), pipActionIntent(context, PlaybackService.ACTION_PREV)
             ),
             RemoteAction(
                 Icon.createWithResource(context, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
-                if (playing) "暂停" else "继续", if (playing) "暂停" else "继续", pipActionIntent(context, PlaybackService.ACTION_TOGGLE)
+                if (playing) context.getString(R.string.player_pause) else context.getString(R.string.player_resume), if (playing) context.getString(R.string.player_pause) else context.getString(R.string.player_resume), pipActionIntent(context, PlaybackService.ACTION_TOGGLE)
             ),
             RemoteAction(
                 Icon.createWithResource(context, android.R.drawable.ic_media_next),
-                "下一曲", "下一曲", pipActionIntent(context, PlaybackService.ACTION_NEXT)
+                context.getString(R.string.player_next_track), context.getString(R.string.player_next_track), pipActionIntent(context, PlaybackService.ACTION_NEXT)
             )
         )
         builder.setActions(actions)

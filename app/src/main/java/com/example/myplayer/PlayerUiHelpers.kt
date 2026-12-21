@@ -45,6 +45,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -75,8 +76,8 @@ fun formatBitrate(bitsPerSecond: Long): String {
     else String.format(java.util.Locale.US, "%.0f kbps", bitsPerSecond / 1_000.0)
 }
 
-fun formatFileSize(bytes: Long): String {
-    if (bytes < 0L) return "未知"
+fun formatFileSize(bytes: Long, unknownLabel: String): String {
+    if (bytes < 0L) return unknownLabel
     val mb = bytes / 1024.0 / 1024.0
     return if (mb >= 1024.0) String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0) else String.format(java.util.Locale.US, "%.1f MB", mb)
 }
@@ -198,7 +199,7 @@ fun SideDialog(
     title: String,
     isLandscape: Boolean,
     onDismiss: () -> Unit,
-    confirmText: String = "完成",
+    confirmText: String? = null,
     content: @Composable () -> Unit
 ) {
     Dialog(
@@ -228,7 +229,7 @@ fun SideDialog(
                     }
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onDismiss) { Text(confirmText, color = PlayerAccent) }
+                        TextButton(onClick = onDismiss) { Text(confirmText ?: stringResource(R.string.player_done), color = PlayerAccent) }
                     }
                 }
             }
@@ -289,6 +290,9 @@ fun findBestSubtitleMatch(files: List<SubtitleFile>, videoBaseName: String): Sub
 
 // 从 MainActivity.kt 移过来（腾空间，逻辑不变）：扫库 + 播放记录读写
 fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
+    // 哨兵值不本地化：MainActivity 的 DEVICE_MEDIA_FOLDER 比较和已存隐藏记录都用这个中文值，
+    // 显示时在 UI 层映射为 player_device_media。
+    val deviceMediaLabel = "设备媒体"
     val result = mutableListOf<LibraryMedia>()
     val collection = MediaStore.Files.getContentUri("external")
     val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE, MediaStore.Video.VideoColumns.WIDTH, MediaStore.Video.VideoColumns.HEIGHT, MediaStore.MediaColumns.VOLUME_NAME)
@@ -307,13 +311,13 @@ fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
             val heightCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.HEIGHT)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
-                val name = cursor.getString(nameCol) ?: "未命名媒体"
+                val name = cursor.getString(nameCol) ?: context.getString(R.string.player_unnamed_media)
                 val mime = cursor.getString(mimeCol) ?: ""
-                val relativeFolder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: "设备媒体" else "设备媒体"
+                val relativeFolder = if (pathCol >= 0) cursor.getString(pathCol)?.trimEnd('/') ?: deviceMediaLabel else deviceMediaLabel
                 // 区分存储卷：内置保持相对路径（兼容已存的排除名单），内存卡用绝对路径
                 val volumeCol = cursor.getColumnIndex(MediaStore.MediaColumns.VOLUME_NAME)
                 val volume = if (volumeCol >= 0) cursor.getString(volumeCol) else null
-                val folder = if (volume.isNullOrBlank() || volume == "external_primary" || relativeFolder == "设备媒体") relativeFolder
+                val folder = if (volume.isNullOrBlank() || volume == "external_primary" || relativeFolder == deviceMediaLabel) relativeFolder
                     else "/storage/$volume/$relativeFolder"
                 val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
                 val modified = if (modifiedCol >= 0) cursor.getLong(modifiedCol) else 0L
