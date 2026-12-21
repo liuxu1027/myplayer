@@ -1,5 +1,8 @@
 package com.example.myplayer
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.os.Build
 import android.view.SurfaceHolder
 import android.view.WindowManager
 import android.content.BroadcastReceiver
@@ -204,21 +207,49 @@ fun SideDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        // 横竖屏按弹窗窗口实际宽高判断，不读 LocalConfiguration：
-        // 语言包装（createConfigurationContext 拷贝）后 Configuration 可能停在
-        // 启动时的方向，横屏仍走竖屏分支，面板居中且底部落到屏幕外滑不到底。
+        // 横竖屏按 Activity 窗口真实宽高判断。两个坑都不能踩：
+        // 1) LocalConfiguration：语言包装（createConfigurationContext 拷贝）后
+        //    可能停在启动时的方向，横屏仍走竖屏分支；
+        // 2) Dialog 内的 BoxWithConstraints：Dialog 窗口高度是 wrap-content，
+        //    maxHeight 不是屏幕高（随内容/无界），maxWidth > maxHeight 恒为假，
+        //    5ce1136 就栽在这里，面板仍居中、限高 520dp、底部落到屏幕外。
+        val context = LocalContext.current
+        val density = LocalDensity.current.density
+        val activity = remember(context) {
+            var c: android.content.Context? = context
+            while (c is ContextWrapper && c !is Activity) c = c.baseContext
+            c as? Activity
+        }
+        // 每次重组都读当前窗口尺寸（不 remember）：打开面板时方向已定，
+        // 旋转后下一次重组也能跟上。API 30+ 用 currentWindowMetrics，
+        // 以下用 Activity decorView 的实际布局尺寸。
+        val windowWidthDp: Float
+        val windowHeightDp: Float
+        if (activity != null && Build.VERSION.SDK_INT >= 30) {
+            val bounds = activity.windowManager.currentWindowMetrics.bounds
+            windowWidthDp = bounds.width() / density
+            windowHeightDp = bounds.height() / density
+        } else if (activity != null && activity.window.decorView.width > 0) {
+            windowWidthDp = activity.window.decorView.width / density
+            windowHeightDp = activity.window.decorView.height / density
+        } else {
+            val dm = context.resources.displayMetrics
+            windowWidthDp = dm.widthPixels / density
+            windowHeightDp = dm.heightPixels / density
+        }
+        val isLandscape = windowWidthDp > windowHeightDp
+        // 内容限高同时受窗口高度约束：标题+间隔+按钮+内边距约 160dp，
+        // 预留出来保证“完成”按钮始终在屏内、内容能滑到底。
+        val contentMaxHeight = (windowHeightDp.dp - 160.dp)
+            .coerceIn(80.dp, if (isLandscape) 200.dp else 520.dp)
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val isLandscape = maxWidth > maxHeight
-            // 内容限高同时受窗口高度约束：标题+间隔+按钮+内边距约 160dp，
-            // 预留出来保证“完成”按钮始终在屏内、内容能滑到底。
-            val contentMaxHeight = (maxHeight - 160.dp)
-                .coerceIn(80.dp, if (isLandscape) 200.dp else 520.dp)
             Surface(
                 modifier = Modifier
                     .align(if (isLandscape) Alignment.CenterEnd else Alignment.Center)
                     .padding(start = if (isLandscape) 0.dp else 24.dp, end = if (isLandscape) 16.dp else 24.dp)
                     .fillMaxWidth(if (isLandscape) 0.44f else 1f)
-                    .widthIn(max = 360.dp),
+                    .widthIn(max = 360.dp)
+                    .heightIn(max = (windowHeightDp.dp - 32.dp).coerceAtLeast(120.dp)),
                 shape = RoundedCornerShape(24.dp),
                 color = AppTheme.colors.panel,
                 border = androidx.compose.foundation.BorderStroke(1.dp, AppTheme.colors.border),
