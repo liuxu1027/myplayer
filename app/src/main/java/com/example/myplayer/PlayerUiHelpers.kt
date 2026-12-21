@@ -242,7 +242,7 @@ fun SideDialog(
         // 预留出来保证“完成”按钮始终在屏内、内容能滑到底。
         val contentMaxHeight = (windowHeightDp.dp - 160.dp)
             .coerceIn(80.dp, if (isLandscape) 200.dp else 520.dp)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
             Surface(
                 modifier = Modifier
                     .align(if (isLandscape) Alignment.CenterEnd else Alignment.Center)
