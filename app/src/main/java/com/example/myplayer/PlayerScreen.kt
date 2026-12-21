@@ -49,7 +49,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -373,8 +372,6 @@ fun PlayerScreen(
             else -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
         }
     }
-    // 横屏时屏幕高度只有约 360dp，弹窗内容限高 200dp 才能把标题和“完成”都露出来；竖屏保持 520dp
-    val isLandscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     var loopEnabled by remember(uri) { mutableStateOf(false) }
     var abStart by remember(uri) { mutableFloatStateOf(-1f) }
     var abEnd by remember(uri) { mutableFloatStateOf(-1f) }
@@ -1679,7 +1676,6 @@ fun PlayerScreen(
     if (subtitleSettingsVisible && !pipMode) {
         SideDialog(
             title = if (subtitleFilePickerMode) stringResource(R.string.player_select_subtitle_file) else stringResource(R.string.player_subtitle_settings),
-            isLandscape = isLandscape,
             onDismiss = { subtitleSettingsVisible = false; subtitleFilePickerMode = false }
         ) {
             if (subtitleFilePickerMode) {
@@ -1785,7 +1781,6 @@ fun PlayerScreen(
     if (pictureSettingsVisible && !pipMode) {
         SideDialog(
             title = if (advancedVideoMode) stringResource(R.string.player_advanced_picture_settings) else stringResource(R.string.player_picture_settings),
-            isLandscape = isLandscape,
             onDismiss = { pictureSettingsVisible = false; advancedVideoMode = false }
         ) {
                     if (advancedVideoMode) {
@@ -1921,7 +1916,6 @@ fun PlayerScreen(
         }
         SideDialog(
             title = activeToolTitle,
-            isLandscape = isLandscape,
             confirmText = context.getString(R.string.player_close),
             onDismiss = { activeTool = null }
         ) {

@@ -44,7 +44,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -197,7 +196,6 @@ fun expandShotTemplate(template: String, baseName: String, w: Int, h: Int, stamp
 @Composable
 fun SideDialog(
     title: String,
-    isLandscape: Boolean,
     onDismiss: () -> Unit,
     confirmText: String? = null,
     content: @Composable () -> Unit
@@ -206,12 +204,18 @@ fun SideDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(
-            Modifier.fillMaxSize(),
-            contentAlignment = if (isLandscape) Alignment.CenterEnd else Alignment.Center
-        ) {
+        // 横竖屏按弹窗窗口实际宽高判断，不读 LocalConfiguration：
+        // 语言包装（createConfigurationContext 拷贝）后 Configuration 可能停在
+        // 启动时的方向，横屏仍走竖屏分支，面板居中且底部落到屏幕外滑不到底。
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val isLandscape = maxWidth > maxHeight
+            // 内容限高同时受窗口高度约束：标题+间隔+按钮+内边距约 160dp，
+            // 预留出来保证“完成”按钮始终在屏内、内容能滑到底。
+            val contentMaxHeight = (maxHeight - 160.dp)
+                .coerceIn(80.dp, if (isLandscape) 200.dp else 520.dp)
             Surface(
                 modifier = Modifier
+                    .align(if (isLandscape) Alignment.CenterEnd else Alignment.Center)
                     .padding(start = if (isLandscape) 0.dp else 24.dp, end = if (isLandscape) 16.dp else 24.dp)
                     .fillMaxWidth(if (isLandscape) 0.44f else 1f)
                     .widthIn(max = 360.dp),
@@ -223,8 +227,7 @@ fun SideDialog(
                 Column(Modifier.padding(24.dp)) {
                     Text(title, color = AppTheme.colors.text, fontSize = 22.sp)
                     Spacer(Modifier.height(16.dp))
-                    // 横屏内容限高 200dp：标题+按钮+内边距约 150dp，总高约 350dp，360dp 高的横屏能完整显示
-                    Column(Modifier.heightIn(max = if (isLandscape) 200.dp else 520.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.heightIn(max = contentMaxHeight).verticalScroll(rememberScrollState())) {
                         content()
                     }
                     Spacer(Modifier.height(16.dp))
