@@ -322,9 +322,16 @@ fun scanMediaLibrary(context: android.content.Context): List<LibraryMedia> {
                 val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
                 val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
                 val mediaType = cursor.getInt(mediaTypeCol)
+                // uri 必须带文件所在的存储卷：内存卡文件若拼成 external_primary，
+                // 改名/删除时系统会当成跨卷移动直接拒绝（Changing volume ... not allowed）
+                val uriVolume = volume?.takeIf { it.isNotBlank() } ?: "external_primary"
                 val mediaCollection = when (mediaType) {
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO ->
+                        if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Video.Media.getContentUri(uriVolume)
+                        else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO ->
+                        if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.getContentUri(uriVolume)
+                        else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                     else -> null
                 }
                 if (mediaCollection != null) {

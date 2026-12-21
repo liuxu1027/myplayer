@@ -454,7 +454,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 // Android 11+ 的系统删除请求在授权成功后已完成；Android 10 的授权队列在此逐项重试。
                 cleanupDeletedPlaybackHistory(pendingDeleteUris)
                 pendingDeleteUris = emptyList()
-                fileOpMessage = "删除已完成"
+                // 删除成功不弹确认框，列表刷新本身就是反馈；失败/未授权仍走 fileOpMessage 提示。
                 refreshLibrary()
             }
         } else {
@@ -496,7 +496,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 }
                 cleanupDeletedPlaybackHistory(deletedUris)
                 if (needsAuth.isEmpty()) {
-                    fileOpMessage = if (deletedUris.isNotEmpty()) "删除已完成" else "没有删除任何文件"
+                    if (deletedUris.isEmpty()) fileOpMessage = "没有删除任何文件"
                     refreshLibrary()
                 } else {
                     pendingAuthDeletes = needsAuth
@@ -509,7 +509,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                     if (context.contentResolver.delete(uri, null, null) > 0) deletedUris += uri.toString()
                 }
                 cleanupDeletedPlaybackHistory(deletedUris)
-                fileOpMessage = if (deletedUris.isNotEmpty()) "删除已完成" else "没有删除任何文件"
+                if (deletedUris.isEmpty()) fileOpMessage = "没有删除任何文件"
                 refreshLibrary()
             }
         } catch (e: Exception) {

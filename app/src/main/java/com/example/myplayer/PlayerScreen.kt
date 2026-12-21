@@ -163,6 +163,9 @@ fun PlayerScreen(
     // 否则连播切集后通知栏/播放按钮会显示已暂停（上一集播完时被设成 false）。
     var playing by remember(uri) { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
+    // 锁屏：锁定后隐藏全部控制栏、手势层不响应，只留小解锁按钮，防换手误触。
+    // 不按 uri 记住：连播切集不自动解锁（锁着看下一集正是使用场景）；退出播放器重进才重置。
+    var locked by remember { mutableStateOf(false) }
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
     // 加载/缓冲/失败提示（网络播放尤其需要，本地文件一般一闪而过）
@@ -392,6 +395,10 @@ fun PlayerScreen(
     var moreExpanded by remember { mutableStateOf(false) }
     var moreSub by remember { mutableStateOf<String?>(null) }
     var gestureHintDurationMs by remember { mutableLongStateOf(850L) }
+    // 音量/亮度提示的计时令牌：每次竖滑移动和松手都递增，强制重启消失计时。
+    // 只靠 gestureHint 字符串做 key 时，百分比不变就不重启；松手后也没有新事件，
+    // 一旦计时被 seekPreview/longPressBoosting 的残留状态挡住，图标就常驻屏幕中央。
+    var gestureHintToken by remember { mutableLongStateOf(0L) }
     var leftHanded by remember { mutableStateOf(false) }
     var backgroundAudio by remember(uri) { mutableStateOf(false) }
     var flipH by remember(uri) { mutableStateOf(false) }
@@ -466,8 +473,12 @@ fun PlayerScreen(
             delay(150)
         }
     }
-    LaunchedEffect(gestureHint, seekPreview, gestureHintDurationMs, longPressBoosting) {
-        if (gestureHint.isNotBlank() && seekPreview < 0f && !longPressBoosting) {
+    LaunchedEffect(gestureHint, seekPreview, gestureHintDurationMs, longPressBoosting, gestureHintToken) {
+        // 只有横滑快进/快退和长按倍速的提示在手势进行中不消失；
+        // 音量/亮度等其他提示不被 seekPreview/longPressBoosting 的残留状态挡住计时。
+        val keepHint = ((gestureHint.startsWith("快进") || gestureHint.startsWith("快退")) && seekPreview >= 0f) ||
+            (gestureHint.contains("倍速播放") && longPressBoosting)
+        if (gestureHint.isNotBlank() && !keepHint) {
             delay(gestureHintDurationMs)
             gestureHint = ""
             gestureHintDurationMs = 850L
@@ -520,6 +531,7 @@ fun PlayerScreen(
     var videoPanY by remember { mutableFloatStateOf(0f) }
     val audioManager = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager }
     val latestPlaying by rememberUpdatedState(playing)
+    val latestLocked by rememberUpdatedState(locked)
     val latestSpeedLabel by rememberUpdatedState(speedLabel)
     val latestLongPressSpeed by rememberUpdatedState(longPressSpeed)
     val latestBackgroundAudio by rememberUpdatedState(backgroundAudio)
@@ -974,14 +986,16 @@ fun PlayerScreen(
         Modifier.fillMaxSize().background(Color.Black).clipToBounds()
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { controlsVisible = !controlsVisible },
+                    onTap = { if (!latestLocked) controlsVisible = !controlsVisible },
                     onDoubleTap = {
-                        playing = !playing
-                        player.setPaused(!playing)
+                        if (!latestLocked) {
+                            playing = !playing
+                            player.setPaused(!playing)
+                        }
                     },
                     // 长按倍速：按住加速到自选倍速，松手/取消恢复正常倍速；暂停时不触发
                     onLongPress = {
-                        if (latestPlaying && !longPressBoosting) {
+                        if (!latestLocked && latestPlaying && !longPressBoosting) {
                             longPressBoosting = true
                             player.setProperty("speed", latestLongPressSpeed)
                             gestureHint = "${latestLongPressSpeed.removeSuffix(".0")}× 倍速播放"
@@ -1000,6 +1014,8 @@ fun PlayerScreen(
             .pointerInput(uri, leftHanded) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // 锁屏时拖拽层（上下滑音量/亮度、横滑快进、双指缩放）全部不响应
+                    if (latestLocked) return@awaitEachGesture
                     // 手势起点落在子控件（按钮/进度条）上：down 已被子控件消费，
                     // 本次手势归子控件，拖拽层不跟踪（否则拖进度条会同时触发手势快进/音量）。
                     // 空白区与黑边的 down 一定未被消费，判定逻辑与原来完全一致。
@@ -1102,6 +1118,7 @@ fun PlayerScreen(
                                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
                                     gestureHint = "🔊 ${(next * 100f / maxVolume.coerceAtLeast(1)).toInt()}%"
                                 }
+                                gestureHintToken++
                                 change.consume()
                             }
                             last = change.position
@@ -1118,6 +1135,9 @@ fun PlayerScreen(
                         seekPreview = -1f
                         gestureHint = ""
                     }
+                    // 竖滑松手（含被双指缩放接管）：重启音量/亮度提示的消失计时，
+                    // 松手后 850ms 必清，不再依赖下一次调节来刷新掉。
+                    if (gestureHint.startsWith("🔊") || gestureHint.startsWith("☀")) gestureHintToken++
                     if (multi) {
                         videoZoom = localZoom
                         videoPanX = localPanX
@@ -1323,7 +1343,7 @@ fun PlayerScreen(
             }
         }
 
-        if (controlsVisible && !pipMode) {
+        if (controlsVisible && !pipMode && !locked) {
             // Floating, glass-style controls inspired by the supplied reference.
             Box(Modifier.fillMaxSize()) {
                 // 左上：平时三颗按钮（倍速/旋转/更多）；点 › 就在同一排展开成一排图标+文字选项（横竖屏一样，像参考图那排），5 秒后自动收回
@@ -1409,6 +1429,13 @@ fun PlayerScreen(
                     FloatingPlayerButton("◐", "画面") { pictureSettingsVisible = true; controlsVisible = true }
                     FloatingPlayerButton("♫", "声音") { activeTool = "声音" }
                     FloatingPlayerButton("▤", "字幕") { subtitleSettingsVisible = true; controlsVisible = true }
+                    FloatingPlayerButton("🔒", "锁屏") {
+                        locked = true
+                        controlsVisible = false
+                        moreExpanded = false; moreSub = null
+                        infoPanelVisible = false; subtitleSettingsVisible = false
+                        pictureSettingsVisible = false; activeTool = null
+                    }
                 }
 
 
@@ -1549,6 +1576,18 @@ fun PlayerScreen(
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp).clickable { onBack() })
                 Text(displayName, color = Color.White, fontSize = 14.sp, maxLines = 1,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 54.dp, end = 190.dp, top = 20.dp))
+            }
+        }
+
+        // 锁屏时唯一留下的小解锁按钮（PiP 不显示）；点它解锁并恢复控制栏
+        if (locked && !pipMode) {
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp).size(48.dp)
+                    .background(Color.Black.copy(alpha = 0.38f), CircleShape)
+                    .clickable { locked = false; controlsVisible = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("🔓", color = Color.White, fontSize = 20.sp)
             }
         }
     }
