@@ -314,7 +314,7 @@ fun PlayerScreen(
             val ok = player.addSubtitle(loaded.first)
             if (ok) {
                 externalSubtitleName = loaded.second
-                if (silent) showGestureHint("已自动加载字幕：${loaded.second}")
+                if (silent) showGestureHint(context.getString(R.string.player_subtitle_auto_loaded, loaded.second))
             } else if (!silent) {
                 showGestureHint(context.getString(R.string.player_subtitle_load_failed))
             }
@@ -534,8 +534,8 @@ fun PlayerScreen(
                         context.contentResolver.update(dest, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                     }
                     stage.delete()
-                    "已保存到 Pictures/Screenshots/${stage.name}"
-                }.getOrElse { "截屏失败：${it.localizedMessage ?: it.javaClass.simpleName}" }
+                    context.getString(R.string.player_screenshot_saved, stage.name)
+                }.getOrElse { context.getString(R.string.player_screenshot_failed_detail, it.localizedMessage ?: it.javaClass.simpleName) }
             }
             gestureHintDurationMs = 4000L
             showGestureHint(saved)
@@ -1383,7 +1383,7 @@ fun PlayerScreen(
                             MORE_SUB_TIMER -> {
                                 TopRowItem("‹", stringResource(R.string.player_back), "") { moreSub = null }
                                 listOf(5, 10, 15, 30, 45, 60, 90).forEach { mins ->
-                                    TopRowItem("◷", "$mins 分钟后停止", "") {
+                                    TopRowItem("◷", context.getString(R.string.player_stop_after_minutes, mins), "") {
                                         timerMinutes = mins; timerActive = true
                                         timerEndMs = System.currentTimeMillis() + mins * 60_000L
                                         timerRemainingSec = mins * 60
@@ -1400,7 +1400,7 @@ fun PlayerScreen(
                                     loopEnabled = !loopEnabled
                                     player.setProperty("loop-file", if (loopEnabled) "inf" else "no")
                                 }
-                                TopRowItem("◷", stringResource(R.string.player_timer), if (timerActive) "还剩 ${timerRemainingSec / 60} 分钟" else stringResource(R.string.player_not_set)) {
+                                TopRowItem("◷", stringResource(R.string.player_timer), if (timerActive) stringResource(R.string.player_minutes_remaining, timerRemainingSec / 60) else stringResource(R.string.player_not_set)) {
                                     moreSub = if (moreSub == MORE_SUB_TIMER) null else MORE_SUB_TIMER
                                 }
                                 TopRowItem("A⇄B", stringResource(R.string.player_ab_repeat), if (abEnd >= 0f) stringResource(R.string.player_enabled) else if (abStart >= 0f) stringResource(R.string.player_point_a_set_state) else stringResource(R.string.player_not_set)) {
@@ -1504,7 +1504,7 @@ fun PlayerScreen(
                     ) {
                         CircularProgressIndicator(color = Color.White)
                         Spacer(Modifier.height(8.dp))
-                        Text("缓冲中 $bufferingPercent%", color = Color.White, fontSize = 13.sp)
+                        Text(stringResource(R.string.player_buffering_percent, bufferingPercent), color = Color.White, fontSize = 13.sp)
                     }
                 }
 
@@ -1578,7 +1578,7 @@ fun PlayerScreen(
                             }
                             else -> { player.setProperty("keepaspect", "yes"); player.setProperty("video-aspect-override", playerPrefs.getString("video-aspect-override", "no") ?: "no") }
                         }
-                        showGestureHint("画面比例：${listOf("适应", "拉伸", "裁剪", "100%")[aspectMode]}")
+                        showGestureHint(context.getString(R.string.player_aspect_ratio_value, listOf(context.getString(R.string.player_aspect_fit), context.getString(R.string.player_aspect_stretch), context.getString(R.string.player_crop), "100%")[aspectMode]))
                     }
                     FloatingPlayerButton("▣", stringResource(R.string.player_pip)) {
                         if (android.os.Build.VERSION.SDK_INT >= 26) activity?.let { act ->
@@ -1643,8 +1643,8 @@ fun PlayerScreen(
             Text(stringResource(R.string.player_track_info), color = PlayerAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             val audioTracks = tracks.filter { it.type == "audio" }
             val subtitleTracks = tracks.filter { it.type == "sub" }
-            PlayerInfoRow(stringResource(R.string.player_audio_track), if (audioTracks.isEmpty()) stringResource(R.string.player_none_loading) else "${audioTracks.size} 条 · " + (audioTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { "音轨 ${it.id}" } } } ?: stringResource(R.string.player_not_selected)))
-            PlayerInfoRow(stringResource(R.string.player_subtitle_track), if (subtitleTracks.isEmpty()) stringResource(R.string.player_none_loading) else "${subtitleTracks.size} 条 · " + (subtitleTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { "字幕 ${it.id}" } } } ?: stringResource(R.string.player_not_enabled)))
+            PlayerInfoRow(stringResource(R.string.player_audio_track), if (audioTracks.isEmpty()) stringResource(R.string.player_none_loading) else stringResource(R.string.player_track_count_prefix, audioTracks.size) + (audioTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { context.getString(R.string.player_audio_track_id, it.id) } } } ?: stringResource(R.string.player_not_selected)))
+            PlayerInfoRow(stringResource(R.string.player_subtitle_track), if (subtitleTracks.isEmpty()) stringResource(R.string.player_none_loading) else stringResource(R.string.player_track_count_prefix, subtitleTracks.size) + (subtitleTracks.firstOrNull { it.selected }?.let { it.title.ifBlank { it.language.ifBlank { context.getString(R.string.player_subtitle_id, it.id) } } } ?: stringResource(R.string.player_not_enabled)))
             val decoder = context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE).getString("hwdec", "auto-safe") ?: "auto-safe"
             val decoderLabel = if (displayName.substringAfterLast('.', "").lowercase() in listOf("mkv", "webm")) stringResource(R.string.player_software_decoding_container) else when (decoder) { "no" -> stringResource(R.string.player_software_decoding); "auto" -> stringResource(R.string.player_auto_hardware_decoding); "auto-safe" -> stringResource(R.string.player_safe_auto_decoding); else -> decoder }
             PlayerInfoRow(stringResource(R.string.player_decoder_preference), decoderLabel)
@@ -1710,17 +1710,17 @@ fun PlayerScreen(
             } else {
                     Text(stringResource(R.string.player_subtitle_source), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                     Row(Modifier.fillMaxWidth().clickable { subtitleFilePickerMode = true }.padding(vertical = 8.dp)) { Text(stringResource(R.string.player_add_external_subtitle), color = AppTheme.colors.text) }
-                    if (externalSubtitleName.isNotBlank()) Text("已加载：$externalSubtitleName", color = PlayerMuted, fontSize = 11.sp)
+                    if (externalSubtitleName.isNotBlank()) Text(stringResource(R.string.player_loaded_value, externalSubtitleName), color = PlayerMuted, fontSize = 11.sp)
                     Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "auto") }.padding(vertical = 6.dp)) { Text(stringResource(R.string.player_auto_select_subtitle), color = AppTheme.colors.text) }
                     Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", "no") }.padding(vertical = 6.dp)) { Text(stringResource(R.string.player_disable_subtitles), color = AppTheme.colors.text) }
                     tracks.filter { it.type == "sub" }.forEach { track ->
                         Row(Modifier.fillMaxWidth().clickable { player.setProperty("sid", track.id) }.padding(vertical = 6.dp)) {
-                            Text((track.title.ifBlank { track.language.ifBlank { "字幕轨道 ${track.id}" } }) + if (track.selected) " ✓" else "", color = if (track.selected) PlayerAccent else AppTheme.colors.text)
+                            Text((track.title.ifBlank { track.language.ifBlank { context.getString(R.string.player_subtitle_track_id, track.id) } }) + if (track.selected) " ✓" else "", color = if (track.selected) PlayerAccent else AppTheme.colors.text)
                         }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                     Text(stringResource(R.string.player_subtitle_sync), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Text("时间偏移：${"%.1f".format(java.util.Locale.US, subtitleDelay)} 秒", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_time_offset_value, "%.1f".format(java.util.Locale.US, subtitleDelay)), color = AppTheme.colors.text)
                     // 步进按钮各占 1/6 宽、字号 13sp、内边距 2dp：一行放得下，不再折行
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
@@ -1730,11 +1730,11 @@ fun PlayerScreen(
                     TextButton(onClick = { subtitleDelay = 0f; player.setProperty("sub-delay", "0"); playerPrefs.edit().putString("sub-delay", "0").apply() }) { Text(stringResource(R.string.player_reset_sync)) }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                     Text(stringResource(R.string.player_subtitle_appearance), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Text("字体大小：${"%.1f".format(java.util.Locale.US, subtitleScale)}×", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_font_size_value, "%.1f".format(java.util.Locale.US, subtitleScale)), color = AppTheme.colors.text)
                     ThinSlider(value = subtitleScale, onValueChange = { subtitleScale = it; player.setProperty("sub-scale", it.toString()) }, valueRange = 0.5f..2.5f, onValueChangeFinished = { playerPrefs.edit().putString("sub-scale", subtitleScale.toString()).apply() })
-                    Text("垂直位置：${subtitlePosition.toInt()}%", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_vertical_position_value, subtitlePosition.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = subtitlePosition, onValueChange = { subtitlePosition = it; player.setProperty("sub-pos", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("sub-pos", subtitlePosition.toInt().toString()).apply() })
-                    Text("描边粗细：${"%.1f".format(java.util.Locale.US, subtitleBorder)}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_border_width_value, "%.1f".format(java.util.Locale.US, subtitleBorder)), color = AppTheme.colors.text)
                     ThinSlider(value = subtitleBorder, onValueChange = { subtitleBorder = it; player.setProperty("sub-border-size", it.toString()) }, valueRange = 0f..6f, onValueChangeFinished = { playerPrefs.edit().putString("sub-border-size", subtitleBorder.toString()).apply() })
                     AdvChipRow(listOf(stringResource(R.string.player_color_white) to "#FFFFFF", stringResource(R.string.player_color_yellow) to "#FFFF00", stringResource(R.string.player_color_green) to "#00FF00", stringResource(R.string.player_color_blue) to "#00BFFF"), subtitleColor) { subtitleColor = it; player.setProperty("sub-color", it); playerPrefs.edit().putString("sub-color", it).apply() }
                     Row(Modifier.fillMaxWidth().clickable { subtitleBold = !subtitleBold; player.setProperty("sub-bold", if (subtitleBold) "yes" else "no"); playerPrefs.edit().putString("sub-bold", if (subtitleBold) "yes" else "no").apply() }.padding(vertical = 8.dp)) { Text(if (subtitleBold) stringResource(R.string.player_bold_subtitles_on) else stringResource(R.string.player_bold_subtitles_off), color = AppTheme.colors.text) }
@@ -1742,7 +1742,7 @@ fun PlayerScreen(
                     Text(stringResource(R.string.player_subtitle_style_more), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                     Text(stringResource(R.string.player_font_name_hint), color = AppTheme.colors.text)
                     OutlinedTextField(value = subFont, onValueChange = { subFont = it; player.setProperty("sub-font", it); playerPrefs.edit().putString("sub-font", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.player_font_name_example), color = PlayerMuted) }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = AppTheme.colors.text, unfocusedTextColor = AppTheme.colors.text, focusedBorderColor = PlayerAccent, unfocusedBorderColor = AppTheme.colors.text.copy(alpha = .3f), cursorColor = PlayerAccent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }))
-                    Text("阴影偏移：${"%.1f".format(java.util.Locale.US, subShadowOffset)}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_shadow_offset_value, "%.1f".format(java.util.Locale.US, subShadowOffset)), color = AppTheme.colors.text)
                     ThinSlider(value = subShadowOffset, onValueChange = { subShadowOffset = it; player.setProperty("sub-shadow-offset", it.toString()) }, valueRange = 0f..4f, onValueChangeFinished = { playerPrefs.edit().putString("sub-shadow-offset", subShadowOffset.toString()).apply() })
                     Text(stringResource(R.string.player_shadow_color), color = AppTheme.colors.text)
                     AdvChipRow(listOf(stringResource(R.string.player_color_black) to "#000000", stringResource(R.string.player_color_white) to "#FFFFFF", stringResource(R.string.player_color_yellow) to "#FFFF00", stringResource(R.string.player_color_blue) to "#00BFFF"), subShadowColor) { subShadowColor = it; player.setProperty("sub-shadow-color", it); playerPrefs.edit().putString("sub-shadow-color", it).apply() }
@@ -1750,9 +1750,9 @@ fun PlayerScreen(
                     AdvChipRow(listOf(stringResource(R.string.player_transparent) to "#00000000", stringResource(R.string.player_translucent_black) to "#80000000", stringResource(R.string.player_color_black) to "#000000", stringResource(R.string.player_color_white) to "#FFFFFF"), subBackColor) { subBackColor = it; player.setProperty("sub-back-color", it); playerPrefs.edit().putString("sub-back-color", it).apply() }
                     Text(stringResource(R.string.player_outline_color), color = AppTheme.colors.text)
                     AdvChipRow(listOf(stringResource(R.string.player_color_black) to "#000000", stringResource(R.string.player_color_white) to "#FFFFFF", stringResource(R.string.player_color_yellow) to "#FFFF00", stringResource(R.string.player_color_blue) to "#00BFFF"), subBorderColor) { subBorderColor = it; player.setProperty("sub-border-color", it); playerPrefs.edit().putString("sub-border-color", it).apply() }
-                    Text("左右边距：${subMarginX.toInt()}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_horizontal_margin_value, subMarginX.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = subMarginX, onValueChange = { subMarginX = it; player.setProperty("sub-margin-x", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("sub-margin-x", subMarginX.toInt().toString()).apply() })
-                    Text("上下边距：${subMarginY.toInt()}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_vertical_margin_value, subMarginY.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = subMarginY, onValueChange = { subMarginY = it; player.setProperty("sub-margin-y", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("sub-margin-y", subMarginY.toInt().toString()).apply() })
                     Text(stringResource(R.string.player_horizontal_alignment), color = AppTheme.colors.text)
                     AdvChipRow(listOf(stringResource(R.string.player_left) to "left", stringResource(R.string.player_center) to "center", stringResource(R.string.player_right) to "right"), subAlignX) { subAlignX = it; player.setProperty("sub-align-x", it); playerPrefs.edit().putString("sub-align-x", it).apply() }
@@ -1760,9 +1760,9 @@ fun PlayerScreen(
                     AdvChipRow(listOf(stringResource(R.string.player_top) to "top", stringResource(R.string.player_center) to "center", stringResource(R.string.player_bottom) to "bottom"), subAlignY) { subAlignY = it; player.setProperty("sub-align-y", it); playerPrefs.edit().putString("sub-align-y", it).apply() }
                     Text(stringResource(R.string.player_multiline_alignment), color = AppTheme.colors.text)
                     AdvChipRow(listOf(stringResource(R.string.player_auto) to "auto", stringResource(R.string.player_left) to "left", stringResource(R.string.player_center) to "center", stringResource(R.string.player_right) to "right"), subJustify) { subJustify = it; player.setProperty("sub-justify", it); playerPrefs.edit().putString("sub-justify", it).apply() }
-                    Text("模糊：${"%.1f".format(java.util.Locale.US, subBlur)}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_blur_value, "%.1f".format(java.util.Locale.US, subBlur)), color = AppTheme.colors.text)
                     ThinSlider(value = subBlur, onValueChange = { subBlur = it; player.setProperty("sub-blur", it.toString()) }, valueRange = 0f..2f, onValueChangeFinished = { playerPrefs.edit().putString("sub-blur", subBlur.toString()).apply() })
-                    Text("字间距：${"%.1f".format(java.util.Locale.US, subSpacing)}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_letter_spacing_value, "%.1f".format(java.util.Locale.US, subSpacing)), color = AppTheme.colors.text)
                     ThinSlider(value = subSpacing, onValueChange = { subSpacing = it; player.setProperty("sub-spacing", it.toString()) }, valueRange = 0f..5f, onValueChangeFinished = { playerPrefs.edit().putString("sub-spacing", subSpacing.toString()).apply() })
                     AdvToggleRow(assStyleOverride, stringResource(R.string.player_override_ass_style)) { assStyleOverride = !assStyleOverride; player.setProperty("ass-style-override", if (assStyleOverride) "yes" else "no"); playerPrefs.edit().putString("ass-style-override", if (assStyleOverride) "yes" else "no").apply() }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
@@ -1770,7 +1770,7 @@ fun PlayerScreen(
                     Row(Modifier.fillMaxWidth().clickable { secondarySid = "no"; player.setProperty("secondary-sid", "no"); playerPrefs.edit().putString("secondary-sid", "no").apply() }.padding(vertical = 6.dp)) { Text(stringResource(R.string.player_none) + if (secondarySid == "no") " ✓" else "", color = if (secondarySid == "no") PlayerAccent else AppTheme.colors.text) }
                     tracks.filter { it.type == "sub" }.forEach { track ->
                         Row(Modifier.fillMaxWidth().clickable { secondarySid = track.id; player.setProperty("secondary-sid", track.id); playerPrefs.edit().putString("secondary-sid", track.id).apply() }.padding(vertical = 6.dp)) {
-                            Text((track.title.ifBlank { track.language.ifBlank { "字幕轨道 ${track.id}" } }) + if (secondarySid == track.id) " ✓" else "", color = if (secondarySid == track.id) PlayerAccent else AppTheme.colors.text)
+                            Text((track.title.ifBlank { track.language.ifBlank { context.getString(R.string.player_subtitle_track_id, track.id) } }) + if (secondarySid == track.id) " ✓" else "", color = if (secondarySid == track.id) PlayerAccent else AppTheme.colors.text)
                         }
                     }
                     TextButton(onClick = {
@@ -1821,12 +1821,12 @@ fun PlayerScreen(
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text(stringResource(R.string.player_denoise), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                         AdvToggleRow(hqdn3dOn, stringResource(R.string.player_denoise_hqdn3d)) { hqdn3dOn = !hqdn3dOn; playerPrefs.edit().putString("hqdn3d", if (hqdn3dOn) "yes" else "no").apply(); applyVideoFilters() }
-                        Text("空间强度：${hqdn3dSpatial.toInt()}", color = AppTheme.colors.text)
+                        Text(stringResource(R.string.player_spatial_strength_value, hqdn3dSpatial.toInt()), color = AppTheme.colors.text)
                         ThinSlider(value = hqdn3dSpatial, onValueChange = { hqdn3dSpatial = it; applyVideoFilters() }, valueRange = 0f..10f, onValueChangeFinished = { playerPrefs.edit().putString("hqdn3d-spatial", hqdn3dSpatial.toString()).apply() })
-                        Text("时间强度：${hqdn3dTemporal.toInt()}", color = AppTheme.colors.text)
+                        Text(stringResource(R.string.player_temporal_strength_value, hqdn3dTemporal.toInt()), color = AppTheme.colors.text)
                         ThinSlider(value = hqdn3dTemporal, onValueChange = { hqdn3dTemporal = it; applyVideoFilters() }, valueRange = 0f..10f, onValueChangeFinished = { playerPrefs.edit().putString("hqdn3d-temporal", hqdn3dTemporal.toString()).apply() })
                         AdvToggleRow(gradfunOn, stringResource(R.string.player_deband_gradfun)) { gradfunOn = !gradfunOn; playerPrefs.edit().putString("gradfun", if (gradfunOn) "yes" else "no").apply(); applyVideoFilters() }
-                        Text("去色带强度：${"%.1f".format(java.util.Locale.US, gradfunStrength)}", color = AppTheme.colors.text)
+                        Text(stringResource(R.string.player_deband_strength_value, "%.1f".format(java.util.Locale.US, gradfunStrength)), color = AppTheme.colors.text)
                         ThinSlider(value = gradfunStrength, onValueChange = { gradfunStrength = it; applyVideoFilters() }, valueRange = 0.5f..4f, onValueChangeFinished = { playerPrefs.edit().putString("gradfun-strength", gradfunStrength.toString()).apply() })
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text(stringResource(R.string.player_color_management), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
@@ -1839,11 +1839,11 @@ fun PlayerScreen(
                         Text(stringResource(R.string.player_target_transfer), color = AppTheme.colors.text)
                         AdvChipRow(listOf(stringResource(R.string.player_auto) to "auto", "bt.1886" to "bt.1886", "srgb" to "srgb", "gamma2.2" to "gamma2.2", "pq" to "pq", "hlg" to "hlg", "linear" to "linear"), advTargetTrc) { advTargetTrc = it; player.setProperty("target-trc", it); playerPrefs.edit().putString("target-trc", it).apply() }
                         AdvToggleRow(advIccAuto, stringResource(R.string.player_icc_auto)) { advIccAuto = !advIccAuto; player.setProperty("icc-profile-auto", if (advIccAuto) "yes" else "no"); playerPrefs.edit().putString("icc-profile-auto", if (advIccAuto) "yes" else "no").apply() }
-                        Row(Modifier.fillMaxWidth().clickable { iccPicker.launch(arrayOf("application/octet-stream", "application/vnd.iccprofile")) }.padding(vertical = 8.dp)) { Text(if (advIccPath.isBlank()) stringResource(R.string.player_select_icc_file) else "ICC 文件：${advIccPath.substringAfterLast('/')}（点我换一个）", color = AppTheme.colors.text) }
+                        Row(Modifier.fillMaxWidth().clickable { iccPicker.launch(arrayOf("application/octet-stream", "application/vnd.iccprofile")) }.padding(vertical = 8.dp)) { Text(if (advIccPath.isBlank()) stringResource(R.string.player_select_icc_file) else stringResource(R.string.player_icc_file_value, advIccPath.substringAfterLast('/')), color = AppTheme.colors.text) }
                         if (advIccPath.isNotBlank()) Row(Modifier.fillMaxWidth().clickable { advIccPath = ""; playerPrefs.edit().remove("icc-profile").apply(); player.setProperty("icc-profile", ""); java.io.File(context.cacheDir, "icc_profile.icc").delete() }.padding(vertical = 8.dp)) { Text(stringResource(R.string.player_clear_icc_file), color = AppTheme.colors.text) }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text(stringResource(R.string.player_crop), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                        Text("左 ${cropLeft.toInt()}%　右 ${cropRight.toInt()}%　上 ${cropTop.toInt()}%　下 ${cropBottom.toInt()}%", color = AppTheme.colors.text)
+                        Text(stringResource(R.string.player_crop_values, cropLeft.toInt(), cropRight.toInt(), cropTop.toInt(), cropBottom.toInt()), color = AppTheme.colors.text)
                         Text(stringResource(R.string.player_left), color = AppTheme.colors.text)
                         ThinSlider(value = cropLeft, onValueChange = { cropLeft = it; applyVideoFilters() }, valueRange = 0f..20f, onValueChangeFinished = { playerPrefs.edit().putString("crop-l", cropLeft.toString()).apply() })
                         Text(stringResource(R.string.player_right), color = AppTheme.colors.text)
@@ -1856,9 +1856,9 @@ fun PlayerScreen(
                         Text(stringResource(R.string.player_screenshot), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                         Text(stringResource(R.string.player_format), color = AppTheme.colors.text)
                         AdvChipRow(listOf("png" to "png", "jpg" to "jpg", "webp" to "webp"), shotFormat) { shotFormat = it; player.setProperty("screenshot-format", it); playerPrefs.edit().putString("screenshot-format", it).apply() }
-                        Text("jpg 质量：${shotJpegQuality.toInt()}", color = AppTheme.colors.text)
+                        Text(stringResource(R.string.player_jpg_quality_value, shotJpegQuality.toInt()), color = AppTheme.colors.text)
                         ThinSlider(value = shotJpegQuality, onValueChange = { shotJpegQuality = it; player.setProperty("screenshot-jpeg-quality", it.toInt().toString()) }, valueRange = 0f..100f, onValueChangeFinished = { playerPrefs.edit().putString("screenshot-jpeg-quality", shotJpegQuality.toInt().toString()).apply() })
-                        Text("png 压缩率：${shotPngCompression.toInt()}", color = AppTheme.colors.text)
+                        Text(stringResource(R.string.player_png_compression_value, shotPngCompression.toInt()), color = AppTheme.colors.text)
                         ThinSlider(value = shotPngCompression, onValueChange = { shotPngCompression = it; player.setProperty("screenshot-png-compression", it.toInt().toString()) }, valueRange = 0f..9f, onValueChangeFinished = { playerPrefs.edit().putString("screenshot-png-compression", shotPngCompression.toInt().toString()).apply() })
                         Text(stringResource(R.string.player_screenshot_template_hint), color = AppTheme.colors.text)
                         OutlinedTextField(value = shotTemplate, onValueChange = { shotTemplate = it; playerPrefs.edit().putString("screenshot-template", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("%f_%t", color = PlayerMuted) }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = AppTheme.colors.text, unfocusedTextColor = AppTheme.colors.text, focusedBorderColor = PlayerAccent, unfocusedBorderColor = AppTheme.colors.text.copy(alpha = .3f), cursorColor = PlayerAccent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }))
@@ -1871,17 +1871,17 @@ fun PlayerScreen(
                         }) { Text(stringResource(R.string.player_reset_advanced_picture)) }
                     } else {
                     Text(stringResource(R.string.player_picture_adjustment), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                    Text("亮度：${picBrightness.toInt()}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_brightness_value, picBrightness.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = picBrightness, onValueChange = { picBrightness = it; player.setProperty("brightness", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("brightness", picBrightness.toInt().toString()).apply() })
-                    Text("对比度：${picContrast.toInt()}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_contrast_value, picContrast.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = picContrast, onValueChange = { picContrast = it; player.setProperty("contrast", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("contrast", picContrast.toInt().toString()).apply() })
-                    Text("饱和度：${picSaturation.toInt()}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_saturation_value, picSaturation.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = picSaturation, onValueChange = { picSaturation = it; player.setProperty("saturation", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("saturation", picSaturation.toInt().toString()).apply() })
-                    Text("伽马：${picGamma.toInt()}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_gamma_value, picGamma.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = picGamma, onValueChange = { picGamma = it; player.setProperty("gamma", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("gamma", picGamma.toInt().toString()).apply() })
-                    Text("色调：${picHue.toInt()}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_hue_value, picHue.toInt()), color = AppTheme.colors.text)
                     ThinSlider(value = picHue, onValueChange = { picHue = it; player.setProperty("hue", it.toInt().toString()) }, valueRange = -100f..100f, onValueChangeFinished = { playerPrefs.edit().putString("hue", picHue.toInt().toString()).apply() })
-                    Text("铺满：${"%.2f".format(java.util.Locale.US, picPanscan)}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_panscan_value, "%.2f".format(java.util.Locale.US, picPanscan)), color = AppTheme.colors.text)
                     ThinSlider(value = picPanscan, onValueChange = { picPanscan = it; player.setProperty("panscan", it.toString()) }, valueRange = 0f..1f, onValueChangeFinished = { playerPrefs.edit().putString("panscan", picPanscan.toString()).apply() })
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                     Text(stringResource(R.string.player_rotate), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
@@ -1894,7 +1894,7 @@ fun PlayerScreen(
                     Text(stringResource(R.string.player_other), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
                     Row(Modifier.fillMaxWidth().clickable { deinterlaceOn = !deinterlaceOn; player.setProperty("deinterlace", if (deinterlaceOn) "yes" else "no"); playerPrefs.edit().putString("deinterlace", if (deinterlaceOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (deinterlaceOn) stringResource(R.string.player_deinterlace_on) else stringResource(R.string.player_deinterlace_off), color = AppTheme.colors.text) }
                     Row(Modifier.fillMaxWidth().clickable { debandOn = !debandOn; player.setProperty("deband", if (debandOn) "yes" else "no"); playerPrefs.edit().putString("deband", if (debandOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (debandOn) stringResource(R.string.player_deband_on) else stringResource(R.string.player_deband_off), color = AppTheme.colors.text) }
-                    Text("锐化：${"%.1f".format(java.util.Locale.US, sharpness)}", color = AppTheme.colors.text)
+                    Text(stringResource(R.string.player_sharpness_value, "%.1f".format(java.util.Locale.US, sharpness)), color = AppTheme.colors.text)
                     ThinSlider(value = sharpness, onValueChange = { sharpness = it; applyVideoFilters() }, valueRange = 0f..1.5f, onValueChangeFinished = { playerPrefs.edit().putString("sharpness", sharpness.toString()).apply() })
                     Row(Modifier.fillMaxWidth().clickable { advancedVideoMode = true }.padding(vertical = 8.dp)) { Text(stringResource(R.string.player_advanced_picture), color = PlayerAccent) }
                     TextButton(onClick = {
@@ -1958,11 +1958,11 @@ fun PlayerScreen(
                         if (tool == TOOL_AUDIO) {
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                             Text(stringResource(R.string.player_volume), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                            Text("音量增益：${volumeBoost.toInt()}%（手势调的是系统音量，两者相乘）", color = AppTheme.colors.text)
+                            Text(stringResource(R.string.player_volume_boost_value, volumeBoost.toInt()), color = AppTheme.colors.text)
                             Slider(value = volumeBoost, onValueChange = { volumeBoost = it; player.setProperty("volume", it.toInt().toString()) }, valueRange = 100f..200f, onValueChangeFinished = { playerPrefs.edit().putString("volume-boost", volumeBoost.toInt().toString()).apply() })
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                             Text(stringResource(R.string.player_av_sync), color = PlayerAccent, fontWeight = FontWeight.SemiBold)
-                            Text("时间偏移：${"%.1f".format(java.util.Locale.US, audioDelay)} 秒", color = AppTheme.colors.text)
+                            Text(stringResource(R.string.player_time_offset_value, "%.1f".format(java.util.Locale.US, audioDelay)), color = AppTheme.colors.text)
                             // 音画同步步进按钮：与字幕同步同款，一行放得下，不再折行
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 listOf(-1f, -0.5f, -0.1f, 0.1f, 0.5f, 1f).forEach { delta ->
@@ -1975,9 +1975,9 @@ fun PlayerScreen(
                             Row(Modifier.fillMaxWidth().clickable { dynaudnormOn = !dynaudnormOn; applyAudioFilters(); playerPrefs.edit().putString("dynaudnorm", if (dynaudnormOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (dynaudnormOn) stringResource(R.string.player_dynaudnorm_on) else stringResource(R.string.player_dynaudnorm_off), color = AppTheme.colors.text) }
                             Row(Modifier.fillMaxWidth().clickable { extrastereoOn = !extrastereoOn; applyAudioFilters(); playerPrefs.edit().putString("extrastereo", if (extrastereoOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (extrastereoOn) stringResource(R.string.player_extrastereo_on) else stringResource(R.string.player_extrastereo_off), color = AppTheme.colors.text) }
                             Row(Modifier.fillMaxWidth().clickable { earwaxOn = !earwaxOn; applyAudioFilters(); playerPrefs.edit().putString("earwax", if (earwaxOn) "yes" else "no").apply() }.padding(vertical = 10.dp)) { Text(if (earwaxOn) stringResource(R.string.player_earwax_on) else stringResource(R.string.player_earwax_off), color = AppTheme.colors.text) }
-                            Text("低音：${"%.1f".format(java.util.Locale.US, bassGain)} dB", color = AppTheme.colors.text)
+                            Text(stringResource(R.string.player_bass_value, "%.1f".format(java.util.Locale.US, bassGain)), color = AppTheme.colors.text)
                             Slider(value = bassGain, onValueChange = { bassGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString("bass-gain", bassGain.toString()).apply() })
-                            Text("高音：${"%.1f".format(java.util.Locale.US, trebleGain)} dB", color = AppTheme.colors.text)
+                            Text(stringResource(R.string.player_treble_value, "%.1f".format(java.util.Locale.US, trebleGain)), color = AppTheme.colors.text)
                             Slider(value = trebleGain, onValueChange = { trebleGain = it; applyAudioFilters() }, valueRange = -12f..12f, onValueChangeFinished = { playerPrefs.edit().putString("treble-gain", trebleGain.toString()).apply() })
                             TextButton(onClick = {
                                 volumeBoost = 100f; audioDelay = 0f; dynaudnormOn = false; extrastereoOn = false; earwaxOn = false; bassGain = 0f; trebleGain = 0f
@@ -1988,7 +1988,7 @@ fun PlayerScreen(
                         }
                     } else if (tool == TOOL_SPEED) {
                         val speedValue = (speedLabel.toFloatOrNull() ?: 1f).coerceIn(0.25f, 3f)
-                        Text("播放倍速：${String.format(java.util.Locale.US, "%.2f", speedValue)}×", color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+                        Text(stringResource(R.string.player_playback_speed_value, String.format(java.util.Locale.US, "%.2f", speedValue)), color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                         Slider(value = speedValue, onValueChange = { value ->
                             speedLabel = String.format(java.util.Locale.US, "%.2f", value)
                             player.setProperty("speed", speedLabel)
@@ -2006,7 +2006,7 @@ fun PlayerScreen(
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         val adjustableLongPressSpeed = (longPressSpeed.toFloatOrNull() ?: 2f).coerceIn(1.5f, 8f)
                         Text(stringResource(R.string.player_long_press_speed), color = PlayerAccent, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
-                        Text("当前：${String.format(java.util.Locale.US, "%.1f", adjustableLongPressSpeed)}×", color = AppTheme.colors.text, fontSize = 14.sp)
+                        Text(stringResource(R.string.player_current_value, String.format(java.util.Locale.US, "%.1f", adjustableLongPressSpeed)), color = AppTheme.colors.text, fontSize = 14.sp)
                         Slider(
                             value = adjustableLongPressSpeed,
                             onValueChange = { value ->

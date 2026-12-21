@@ -127,6 +127,7 @@ private const val SETTING_SUBTITLES = "subtitles"
 private const val SETTING_PLAYBACK_SPEED = "playback_speed"
 private const val SETTING_DEFAULT_ORIENTATION = "default_orientation"
 private const val SETTING_THEME = "theme"
+private const val SETTING_LANGUAGE = "language"
 private const val SETTING_ADVANCED = "advanced"
 private const val SETTING_LAUNCHER_ICON = "launcher_icon"
 private const val SETTING_LIST = "list"
@@ -205,6 +206,7 @@ private fun mainSettingTitle(setting: String): String = when (setting) {
     SETTING_PLAYBACK_SPEED -> stringResource(R.string.main_playback_speed)
     SETTING_DEFAULT_ORIENTATION -> stringResource(R.string.main_default_orientation)
     SETTING_THEME -> stringResource(R.string.main_theme)
+    SETTING_LANGUAGE -> stringResource(R.string.main_language)
     else -> stringResource(R.string.main_auto_aspect_ratio)
 }
 
@@ -239,6 +241,11 @@ private fun recoverableSecurityIntentSender(error: Exception): android.content.I
 }
 
 class MainActivity : ComponentActivity() {
+    // 应用内语言：套上设置里选的 Locale（跟随系统时原样返回）
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(wrapWithAppLocale(newBase))
+    }
+
     var playerActive by mutableStateOf(false)
     var pipMode by mutableStateOf(false)
     // 后台播放开着时按 Home 不进画中画，只让音频在后台继续
@@ -491,7 +498,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 }
             }
             applyLibraryFilter()
-            scanMessage = "已扫描 ${library.size} 个媒体文件"
+            scanMessage = context.getString(R.string.main_scanned_media_files, library.size)
             } finally {
                 scanning = false
             }
@@ -554,7 +561,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 refreshLibrary()
             }
         } else {
-            fileOpMessage = context.getString(R.string.main_delete_not_authorized) + if (pendingAuthDeletes.isNotEmpty()) "，还有 ${pendingAuthDeletes.size} 个文件未处理" else ""
+            fileOpMessage = context.getString(R.string.main_delete_not_authorized) + if (pendingAuthDeletes.isNotEmpty()) context.getString(R.string.main_files_still_unhandled, pendingAuthDeletes.size) else ""
             pendingAuthDeletes = emptyList()
             pendingDeleteUris = emptyList()
             refreshLibrary()
@@ -609,7 +616,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 refreshLibrary()
             }
         } catch (e: Exception) {
-            fileOpMessage = "无法删除：${e.localizedMessage ?: e.javaClass.simpleName}"
+            fileOpMessage = context.getString(R.string.main_delete_failed_detail, e.localizedMessage ?: e.javaClass.simpleName)
         }
     }
     var pendingRename by remember { mutableStateOf<Pair<LibraryMedia, String>?>(null) }
@@ -625,7 +632,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 pendingRenameSender = sender
                 false
             } else {
-                fileOpMessage = "改名失败：${e.localizedMessage ?: e.javaClass.simpleName}"
+                fileOpMessage = context.getString(R.string.main_rename_failed_detail, e.localizedMessage ?: e.javaClass.simpleName)
                 false
             }
         }
@@ -637,7 +644,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val finalName = if (clean.contains('.')) clean else if (ext.isNotBlank()) "$clean.$ext" else clean
         if (doRenameUpdate(item, finalName)) {
             updatePlaybackName(context, item.uri, finalName)
-            fileOpMessage = "已改名为 $finalName"
+            fileOpMessage = context.getString(R.string.main_renamed_to, finalName)
             refreshLibrary()
         }
     }
@@ -647,7 +654,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         if (result.resultCode == android.app.Activity.RESULT_OK && pending != null) {
             if (doRenameUpdate(pending.first, pending.second)) {
                 updatePlaybackName(context, pending.first.uri, pending.second)
-                fileOpMessage = "已改名为 ${pending.second}"
+                fileOpMessage = context.getString(R.string.main_renamed_to, pending.second)
                 refreshLibrary()
             }
         } else if (pending != null) {
@@ -771,9 +778,9 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         }
         val failed = items.size - succeeded.size
         fileOpMessage = when {
-            failed == 0 -> "已移出隐藏空间 ${succeeded.size} 个文件"
-            succeeded.isEmpty() -> "移出失败：$lastRenameError，文件仍在隐藏空间"
-            else -> "已移出 ${succeeded.size} 个，$failed 个失败：$lastRenameError"
+            failed == 0 -> context.getString(R.string.main_moved_out_of_private_space, succeeded.size)
+            succeeded.isEmpty() -> context.getString(R.string.main_move_out_failed_still_private, lastRenameError)
+            else -> context.getString(R.string.main_moved_out_partial, succeeded.size, failed, lastRenameError)
         }
         refreshLibrary()
     }
@@ -799,9 +806,9 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         }
         val failedCount = items.size - records.size
         fileOpMessage = when {
-            failedCount == 0 -> "已隐藏 ${records.size} 个文件，移到 MyPlayer/.PRIVATE 并改名，媒体库和相册里也看不到了"
-            records.isEmpty() -> "隐藏失败：$lastRenameError"
-            else -> "已隐藏 ${records.size} 个，$failedCount 个失败：$lastRenameError"
+            failedCount == 0 -> context.getString(R.string.main_hidden_files_detail, records.size)
+            records.isEmpty() -> context.getString(R.string.main_hide_failed_detail, lastRenameError)
+            else -> context.getString(R.string.main_hidden_partial, records.size, failedCount, lastRenameError)
         }
         refreshLibrary()
     }
@@ -822,9 +829,9 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             }
             val failedCount = fileRecords.size - succeeded.size
             fileOpMessage = when {
-                failedCount == 0 -> "已移出隐藏空间 ${succeeded.size} 个文件，搬回原目录"
-                succeeded.isEmpty() -> "移出失败：$lastRenameError，文件仍在隐藏空间"
-                else -> "已移出 ${succeeded.size} 个，$failedCount 个失败：$lastRenameError"
+                failedCount == 0 -> context.getString(R.string.main_moved_out_of_private_space_restored, succeeded.size)
+                succeeded.isEmpty() -> context.getString(R.string.main_move_out_failed_still_private, lastRenameError)
+                else -> context.getString(R.string.main_moved_out_partial, succeeded.size, failedCount, lastRenameError)
             }
             refreshLibrary()
             return
@@ -833,7 +840,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         val legacy = uris.filter { uri -> records.none { it.uri == uri } }
         if (legacy.isNotEmpty()) setPrivate(legacy, false)
         if (records.isEmpty()) {
-            if (legacy.isNotEmpty()) fileOpMessage = "已移出隐藏空间 ${legacy.size} 个文件"
+            if (legacy.isNotEmpty()) fileOpMessage = context.getString(R.string.main_moved_out_of_private_space, legacy.size)
             return
         }
         val direct = records.filter { renameDisplayName(it.uri, it.name, it.mime, it.folder.takeIf { folder -> folder.isNotBlank() && folder != DEVICE_MEDIA_FOLDER } ?: "Download") }
@@ -844,7 +851,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             setPrivate(direct.map { it.uri }, false)
         }
         if (needAuth.isEmpty()) {
-            fileOpMessage = "已移出隐藏空间 ${direct.size + legacy.size} 个文件"
+            fileOpMessage = context.getString(R.string.main_moved_out_of_private_space, direct.size + legacy.size)
             refreshLibrary()
         } else if (android.os.Build.VERSION.SDK_INT >= 30) {
             pendingUnhide = needAuth
@@ -863,7 +870,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         requestUnhide(privateUris.toList())
         if (privateUris.isEmpty()) {
             writePinHash(context, null)
-            fileOpMessage = if (hiddenNow == 0) context.getString(R.string.main_pin_reset_done) else "已重置 PIN，并把 $hiddenNow 个文件移回正常列表"
+            fileOpMessage = if (hiddenNow == 0) context.getString(R.string.main_pin_reset_done) else context.getString(R.string.main_pin_reset_restored_files, hiddenNow)
         } else {
             fileOpMessage = context.getString(R.string.main_pin_reset_blocked)
         }
@@ -1072,6 +1079,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             SETTING_PLAYBACK_SPEED -> emptyList()
             SETTING_DEFAULT_ORIENTATION -> listOf(R.string.main_auto to "auto", R.string.main_landscape to "landscape", R.string.main_portrait to "portrait")
             SETTING_THEME -> listOf(R.string.main_dark to THEME_DARK, R.string.main_light_lines to THEME_LIGHT)
+            SETTING_LANGUAGE -> listOf(R.string.main_language_follow_system to LANGUAGE_SYSTEM, R.string.main_language_zh to LANGUAGE_ZH, R.string.main_language_en to LANGUAGE_EN)
             else -> listOf(R.string.main_auto_aspect_ratio to "no", R.string.main_force_16_9 to "16:9", R.string.main_force_4_3 to "4:3")
         }
         val prefKey = when (setting) {
@@ -1080,6 +1088,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
             SETTING_PLAYBACK_SPEED -> "speed"
             SETTING_DEFAULT_ORIENTATION -> "default-orientation"
             SETTING_THEME -> THEME_PREF_KEY
+            SETTING_LANGUAGE -> LANGUAGE_PREF_KEY
             else -> "video-aspect-override"
         }
         val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE)
@@ -1089,9 +1098,25 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
         // 主题当前值读内存里的 themeMode（和 prefs 同步），播放速度默认 1.0×。
         val current = when (setting) {
             SETTING_THEME -> themeMode
+            SETTING_LANGUAGE -> prefs.getString(prefKey, LANGUAGE_SYSTEM)
             SETTING_PLAYBACK_SPEED -> prefs.getString(prefKey, "1.0")
             SETTING_DEFAULT_ORIENTATION -> prefs.getString(prefKey, "auto")
             else -> prefs.getString(prefKey, null)
+        }
+        // 选中一项：主题走内存 state；语言存 prefs 后 recreate 即时生效（页面状态会重置回首页，
+        // 切语言一般在设置页、不在播放中）；其余直接存 prefs
+        val applyChoice: (String) -> Unit = { value ->
+            when (setting) {
+                SETTING_THEME -> onThemeChange(value)
+                SETTING_LANGUAGE -> {
+                    val changed = current != value
+                    prefs.edit().putString(prefKey, value).apply()
+                    selectedSetting = null
+                    if (changed) activity?.recreate()
+                }
+                else -> prefs.edit().putString(prefKey, value).apply()
+            }
+            if (setting != SETTING_LANGUAGE) selectedSetting = null
         }
         AlertDialog(
             onDismissRequest = { selectedSetting = null },
@@ -1100,25 +1125,17 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 Column {
                     choices.forEach { choice ->
                         Row(
-                            Modifier.fillMaxWidth().clickable {
-                                if (setting == SETTING_THEME) onThemeChange(choice.second)
-                                else prefs.edit().putString(prefKey, choice.second).apply()
-                                selectedSetting = null
-                            }.padding(vertical = 12.dp),
+                            Modifier.fillMaxWidth().clickable { applyChoice(choice.second) }.padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = current == choice.second, onClick = {
-                                if (setting == SETTING_THEME) onThemeChange(choice.second)
-                                else prefs.edit().putString(prefKey, choice.second).apply()
-                                selectedSetting = null
-                            })
+                            RadioButton(selected = current == choice.second, onClick = { applyChoice(choice.second) })
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(choice.first), color = AppTheme.colors.text)
                         }
                     }
                     if (setting == SETTING_PLAYBACK_SPEED) {
                         var speedValue by remember(setting) { mutableFloatStateOf((prefs.getString("speed", "1.0")?.toFloatOrNull() ?: 1f).coerceIn(0.25f, 3f)) }
-                        Text("当前：${String.format(java.util.Locale.US, "%.2f", speedValue)}×", color = AppTheme.colors.text, fontSize = 13.sp)
+                        Text(stringResource(R.string.main_current_value, String.format(java.util.Locale.US, "%.2f", speedValue)), color = AppTheme.colors.text, fontSize = 13.sp)
                         Slider(value = speedValue, onValueChange = { speedValue = it }, valueRange = 0.25f..3f,
                             onValueChangeFinished = { prefs.edit().putString("speed", String.format(java.util.Locale.US, "%.2f", speedValue)).apply() })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1130,7 +1147,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = AppTheme.colors.text.copy(alpha = .15f))
                         Text(stringResource(R.string.main_long_press_speed), color = AppTheme.colors.text, fontSize = 13.sp)
-                        Text("当前：${String.format(java.util.Locale.US, "%.1f", longPressSpeed)}×", color = AppTheme.colors.text, fontSize = 13.sp)
+                        Text(stringResource(R.string.main_current_value, String.format(java.util.Locale.US, "%.1f", longPressSpeed)), color = AppTheme.colors.text, fontSize = 13.sp)
                         Slider(
                             value = longPressSpeed,
                             onValueChange = { longPressSpeed = it },
@@ -1249,7 +1266,7 @@ private fun MyPlayerApp(initialUri: String?, themeMode: String, onThemeChange: (
                 TextButton(onClick = {
                     runCatching { java.io.File(context.filesDir, "mpv.conf").writeText(mpvConfDraft) }
                         .onSuccess { mpvConfMessage = context.getString(R.string.main_mpv_conf_saved) }
-                        .onFailure { mpvConfMessage = "保存失败：${it.localizedMessage ?: it.javaClass.simpleName}" }
+                        .onFailure { mpvConfMessage = context.getString(R.string.main_save_failed_detail, it.localizedMessage ?: it.javaClass.simpleName) }
                     showMpvConfEditor = false
                 }) { Text(stringResource(R.string.main_save)) }
             },
@@ -1407,7 +1424,7 @@ private fun HomeScreen(
             Column(Modifier.weight(1f)) {
                 Text(lastPlayed?.name ?: stringResource(R.string.main_library_not_created), color = AppTheme.colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
-                Text(if (lastPlayed != null) "上次播放至 ${formatMediaDuration((lastPlayed.position * 1000).toLong())}，点击继续播放。" else stringResource(R.string.main_no_history_random), color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(if (lastPlayed != null) stringResource(R.string.main_last_played_resume, formatMediaDuration((lastPlayed.position * 1000).toLong())) else stringResource(R.string.main_no_history_random), color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(14.dp))
                 val lastDurationMs = ((lastPlayed?.duration ?: 0f) * 1000).toLong().takeIf { it > 0L }
                     ?: library.firstOrNull { it.uri == lastPlayed?.uri }?.duration
@@ -1488,7 +1505,7 @@ private fun HomeScreen(
                     Column(Modifier.weight(1f).combinedClickable(
                         onClick = { showHistory = false; onPlayHistory(item.uri, (item.position * 1000).toLong()) },
                         onLongClick = { library.firstOrNull { it.uri == item.uri }?.let { actionTarget = it } }
-                    )) { Text(item.name, color = AppTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("播放至 ${formatMediaDuration((item.position * 1000).toLong())}", color = Muted, fontSize = 11.sp) }
+                    )) { Text(item.name, color = AppTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(stringResource(R.string.main_played_to, formatMediaDuration((item.position * 1000).toLong())), color = Muted, fontSize = 11.sp) }
                     Text("×", color = Color(0xFFFF8888), fontSize = 22.sp, modifier = Modifier.clickable { history = history.filterNot { it.uri == item.uri }; recentPrefs.edit().putString("items", writePlaybackHistory(history)).apply(); if (recentUri == item.uri) { recentPrefs.edit().remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f } }.padding(10.dp))
                 }; HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .07f)) }
             } }, confirmButton = { TextButton(onClick = { history = emptyList(); recentPrefs.edit().putString("items", "[]").remove("uri").remove("name").remove("position").remove("duration").apply(); recentUri = null; recentName = null; recentPosition = 0f }) { Text(stringResource(R.string.main_clear_history)) } }, dismissButton = { TextButton(onClick = { showHistory = false }) { Text(stringResource(R.string.main_close)) } }, containerColor = Panel)
@@ -1497,7 +1514,7 @@ private fun HomeScreen(
         AlertDialog(
             onDismissRequest = { deleteSpace = null },
             title = { Text(stringResource(R.string.main_delete_category)) },
-            text = { Text("删除「${name}」分类？已加入该分类的媒体将恢复为待整理。") },
+            text = { Text(stringResource(R.string.main_delete_category_confirm, name)) },
             confirmButton = { TextButton(onClick = {
                 customSpaces = customSpaces - name
                 spacePrefs.edit().putStringSet("custom", customSpaces.toSet()).apply()
@@ -1895,7 +1912,7 @@ private fun FileSection(
                             }
                             Spacer(Modifier.width(8.dp))
                             Text(if (folder == DEVICE_MEDIA_FOLDER) stringResource(R.string.player_device_media) else folder, color = AppTheme.colors.text, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${folderItems.size} 项", color = Muted, fontSize = 11.sp)
+                            Text(stringResource(R.string.main_item_count, folderItems.size), color = Muted, fontSize = 11.sp)
                         }
                     }
                     if (contentMode == CONTENT_FILES || folder in expandedFolders) {
@@ -1953,7 +1970,7 @@ private fun FileSection(
                                                 Text(item.name, color = AppTheme.colors.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                                 if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                             }
-                                            Text(if (item.mime.startsWith("video/")) "视频 · ${formatMediaDuration(item.duration)}" else stringResource(R.string.main_audio), color = Muted, fontSize = 10.sp)
+                                            Text(if (item.mime.startsWith("video/")) stringResource(R.string.main_video_duration, formatMediaDuration(item.duration)) else stringResource(R.string.main_audio), color = Muted, fontSize = 10.sp)
                                         }
                                     }
                                     HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
@@ -2116,7 +2133,7 @@ private fun CategoryScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (filter == FILTER_ALL) stringResource(R.string.main_all_media) else mainFilterLabel(filter), color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                Text("共 ${items.size} 个媒体", color = Muted, fontSize = 11.sp)
+                Text(stringResource(R.string.main_total_media_count, items.size), color = Muted, fontSize = 11.sp)
             }
             Text(stringResource(R.string.main_view), color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { showViewOptions = true }.padding(10.dp))
         }
@@ -2182,7 +2199,7 @@ private fun CategoryScreen(
                                         Text(item.name, color = AppTheme.colors.text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         if (isNewMedia(item, newLabelDays)) { Spacer(Modifier.width(4.dp)); NewBadge() }
                                     }
-                                    Text(if (item.mime.startsWith("video/")) "视频 · ${formatMediaDuration(item.duration)}" else stringResource(R.string.main_audio), color = Muted, fontSize = 10.sp)
+                                    Text(if (item.mime.startsWith("video/")) stringResource(R.string.main_video_duration, formatMediaDuration(item.duration)) else stringResource(R.string.main_audio), color = Muted, fontSize = 10.sp)
                                 }
                             }
                             HorizontalDivider(color = AppTheme.colors.text.copy(alpha = .06f))
@@ -2344,7 +2361,7 @@ private fun PrivateSpaceScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.main_private_space), color = AppTheme.colors.text, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                Text("共 ${media.size} 个媒体 · 不会出现在首页、文件和分类里", color = Muted, fontSize = 11.sp)
+                Text(stringResource(R.string.main_private_total_media, media.size), color = Muted, fontSize = 11.sp)
             }
             Text(stringResource(R.string.main_change_pin), color = Accent, fontSize = 12.sp, modifier = Modifier.clickable { showChangePin = true }.padding(8.dp))
         }
@@ -2357,7 +2374,7 @@ private fun PrivateSpaceScreen(
                 modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("已选 ${selectedUris.size} 项", color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                Text(stringResource(R.string.main_selected_count, selectedUris.size), color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
                 Text(stringResource(R.string.main_move_out_private_space), color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onUnhide(selectedUris.toList()); selectedUris = emptySet() }.padding(8.dp))
                 Text(stringResource(R.string.main_delete), color = Color(0xFFFF7777), fontSize = 13.sp, modifier = Modifier.clickable { requestDelete(selectedUris.toList()); selectedUris = emptySet() }.padding(8.dp))
                 Text("✕", color = Muted, fontSize = 16.sp, modifier = Modifier.clickable { selectedUris = emptySet() }.padding(8.dp))
@@ -2520,7 +2537,7 @@ private fun SelectionBar(
         modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("已选 $count 项", color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        Text(stringResource(R.string.main_selected_count, count), color = AppTheme.colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
         if (count == 1 && propertiesItem != null) Text(stringResource(R.string.main_properties), color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { showProperties = true }.padding(8.dp))
         if (count == 1) Text(stringResource(R.string.main_rename_short), color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onRename() }.padding(8.dp))
         Text(stringResource(R.string.main_move_to_category), color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onMove() }.padding(8.dp))
@@ -2533,13 +2550,13 @@ private fun SelectionBar(
         val unknownLabel = stringResource(R.string.main_unknown)
         AlertDialog(onDismissRequest = { showProperties = false }, title = { Text(stringResource(R.string.main_media_properties)) },
             text = { Column {
-                Text("名称：${item.name}", color = AppTheme.colors.text, fontSize = 13.sp)
-                Text("路径：${item.folder}", color = Muted, fontSize = 12.sp)
-                Text("大小：${if (item.size > 0) String.format(java.util.Locale.US, "%.1f MB", item.size / 1048576.0) else unknownLabel}", color = Muted, fontSize = 12.sp)
-                Text("时长：${formatMediaDuration(item.duration)}", color = Muted, fontSize = 12.sp)
-                if (item.width > 0 && item.height > 0) Text("分辨率：${item.width}×${item.height}", color = Muted, fontSize = 12.sp)
-                Text("类型：${item.mime}", color = Muted, fontSize = 12.sp)
-                if (item.modified > 0) Text("修改时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(item.modified * 1000))}", color = Muted, fontSize = 12.sp)
+                Text(stringResource(R.string.main_name_value, item.name), color = AppTheme.colors.text, fontSize = 13.sp)
+                Text(stringResource(R.string.main_path_value, item.folder), color = Muted, fontSize = 12.sp)
+                Text(stringResource(R.string.main_size_value, if (item.size > 0) String.format(java.util.Locale.US, "%.1f MB", item.size / 1048576.0) else unknownLabel), color = Muted, fontSize = 12.sp)
+                Text(stringResource(R.string.main_duration_value, formatMediaDuration(item.duration)), color = Muted, fontSize = 12.sp)
+                if (item.width > 0 && item.height > 0) Text(stringResource(R.string.main_resolution_value, item.width, item.height), color = Muted, fontSize = 12.sp)
+                Text(stringResource(R.string.main_type_value, item.mime), color = Muted, fontSize = 12.sp)
+                if (item.modified > 0) Text(stringResource(R.string.main_modified_time_value, java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(item.modified * 1000))), color = Muted, fontSize = 12.sp)
             } },
             confirmButton = { TextButton(onClick = { showProperties = false }) { Text(stringResource(R.string.main_close)) } },
             containerColor = Panel, titleContentColor = AppTheme.colors.text, textContentColor = Muted)
@@ -2654,7 +2671,7 @@ private fun SettingsSection(modifier: Modifier = Modifier, onSelect: (String) ->
         Spacer(Modifier.height(8.dp))
         Text(stringResource(R.string.main_playback_settings_hint), color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(22.dp))
-        listOf(Triple(SETTING_LIST, R.string.main_list, R.string.main_list_settings_subtitle), Triple(SETTING_LAUNCHER_ICON, R.string.main_launcher_icon, R.string.main_launcher_icon_subtitle), Triple(SETTING_THEME, R.string.main_theme, R.string.main_theme_subtitle)).forEach { item ->
+        listOf(Triple(SETTING_LIST, R.string.main_list, R.string.main_list_settings_subtitle), Triple(SETTING_LAUNCHER_ICON, R.string.main_launcher_icon, R.string.main_launcher_icon_subtitle), Triple(SETTING_THEME, R.string.main_theme, R.string.main_theme_subtitle), Triple(SETTING_LANGUAGE, R.string.main_language, R.string.main_language_subtitle)).forEach { item ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).border(1.dp, AppTheme.colors.border, RoundedCornerShape(14.dp))
                     .clickable { onSelect(item.first) }.padding(17.dp),
@@ -2720,7 +2737,7 @@ private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, 
     var newDays by remember { mutableIntStateOf(prefs.getInt("new_label_days", 0)) }
     var respectNomedia by remember { mutableStateOf(prefs.getBoolean("respect_nomedia", true)) }
     var showNewDialog by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("←", color = AppTheme.colors.text, fontSize = 24.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
             Text(stringResource(R.string.main_list), color = AppTheme.colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
@@ -2730,7 +2747,7 @@ private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, 
         ListToggleRow(stringResource(R.string.main_scroll_to_last_played), stringResource(R.string.main_scroll_to_last_played_hint), scrollToLast) { scrollToLast = it; prefs.edit().putBoolean("scroll_to_last_played", it).apply() }
         ListToggleRow(stringResource(R.string.main_select_thumbnail), stringResource(R.string.main_select_thumbnail_hint), thumbnailSelect) { thumbnailSelect = it; prefs.edit().putBoolean("thumbnail_select", it).apply() }
         ListToggleRow("Show local playback history", "Display recent local playback history on the home page.", showHistory) { showHistory = it; prefs.edit().putBoolean("show_local_history", it).apply() }
-        ListValueRow(stringResource(R.string.main_new_label_duration), stringResource(R.string.main_new_label_duration_hint), if (newDays == 0) stringResource(R.string.main_off) else "${newDays}天") { showNewDialog = true }
+        ListValueRow(stringResource(R.string.main_new_label_duration), stringResource(R.string.main_new_label_duration_hint), if (newDays == 0) stringResource(R.string.main_off) else stringResource(R.string.main_days_count, newDays)) { showNewDialog = true }
         Spacer(Modifier.height(22.dp))
         Text(stringResource(R.string.main_scan), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         ListValueRow(stringResource(R.string.main_folders), stringResource(R.string.main_choose_library_folders), "") { onOpenFolders() }
@@ -2748,7 +2765,7 @@ private fun ListSettingsPage(modifier: Modifier = Modifier, onBack: () -> Unit, 
         ListToggleRow(stringResource(R.string.main_respect_nomedia), stringResource(R.string.main_respect_nomedia_hint), respectNomedia) { respectNomedia = it; prefs.edit().putBoolean("respect_nomedia", it).apply(); onRescan() }
         Spacer(Modifier.height(22.dp))
         Text(stringResource(R.string.main_subtitles), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        ListValueRow(stringResource(R.string.main_subtitle_folders), stringResource(R.string.main_subtitle_folders_hint), if (subtitleFolderCount == 0) stringResource(R.string.main_not_set) else "${subtitleFolderCount}个") { onOpenSubtitleFolders() }
+        ListValueRow(stringResource(R.string.main_subtitle_folders), stringResource(R.string.main_subtitle_folders_hint), if (subtitleFolderCount == 0) stringResource(R.string.main_not_set) else stringResource(R.string.main_folder_count_value, subtitleFolderCount)) { onOpenSubtitleFolders() }
         ListToggleRow(stringResource(R.string.main_auto_load_same_name_subtitle), stringResource(R.string.main_auto_load_same_name_subtitle_hint), autoLoadSubtitle) { autoLoadSubtitle = it; subtitlePrefs.edit().putBoolean("auto_load", it).apply() }
     }
     if (showNewDialog) {

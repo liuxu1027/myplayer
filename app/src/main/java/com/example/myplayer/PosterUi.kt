@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,7 +41,7 @@ fun PosterItem(label: String, title: String, variant: Int, count: Int, thumbUri:
         }
         Spacer(Modifier.height(8.dp))
         Text(title, color = AppTheme.colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Text("共 ${count} 部影片", color = Muted, fontSize = 11.sp)
+        Text(stringResource(R.string.main_poster_film_count, count), color = Muted, fontSize = 11.sp)
     }
 }
 

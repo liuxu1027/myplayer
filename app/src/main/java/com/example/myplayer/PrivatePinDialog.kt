@@ -201,7 +201,7 @@ fun PrivatePinDialog(
                             } else {
                                 val remaining = pinLockoutRemainingMs(context)
                                 error = if (remaining > 0L) {
-                                    "尝试次数过多，请等待 " + ((remaining + 999L) / 1000L) + " 秒后重试"
+                                    context.getString(R.string.player_pin_lockout_wait, (remaining + 999L) / 1000L)
                                 } else if (step == "verify_old") context.getString(R.string.player_old_pin_incorrect) else context.getString(R.string.player_pin_incorrect)
                                 input = ""
                             }

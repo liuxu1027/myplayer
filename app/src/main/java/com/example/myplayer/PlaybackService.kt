@@ -59,6 +59,11 @@ class PlaybackService : Service() {
         var isRunning = false
     }
 
+    // 通知文案跟应用内语言走，和 MainActivity 套同一个 Locale
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(wrapWithAppLocale(newBase))
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
