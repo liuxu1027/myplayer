@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 // 后台保活：播放器仍在 Activity（PlayerScreen）里，服务只负责保活 + 通知栏控制。
@@ -17,12 +19,17 @@ import androidx.core.app.NotificationCompat
 object PlaybackControl {
     var title: String = ""
     var isPlaying: Boolean = false
+    /** 投屏中：服务保活推流（WakeLock+WifiLock），通知显示投屏设备；
+     *  播放页退出时若投屏还在，服务不随页面一起停。 */
+    var castDeviceName: String = ""
+    val castActive: Boolean get() = castDeviceName.isNotEmpty()
     var onTogglePause: (() -> Unit)? = null
     var onPrev: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
     fun clear() {
         title = ""
         isPlaying = false
+        castDeviceName = ""
         onTogglePause = null
         onPrev = null
         onNext = null
@@ -64,6 +71,36 @@ class PlaybackService : Service() {
         super.attachBaseContext(wrapWithAppLocale(newBase))
     }
 
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    /** 投屏推流保活：息屏/切后台后 CPU 睡眠或 WiFi 省电都会断流，
+     *  进程被杀更是直接断。投屏期间持 WakeLock+WifiLock，结束释放。 */
+    private fun updateCastLocks() {
+        if (PlaybackControl.castActive) {
+            if (wakeLock?.isHeld != true) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "myplayer:cast").apply {
+                    setReferenceCounted(false)
+                    runCatching { acquire(6 * 60 * 60 * 1000L) }
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                wifiLock = wifi?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "myplayer:cast")?.apply {
+                    setReferenceCounted(false)
+                    runCatching { acquire() }
+                }
+            }
+        } else {
+            runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+            runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+            wakeLock = null
+            wifiLock = null
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -83,6 +120,7 @@ class PlaybackService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
         }
+        updateCastLocks()
         when (intent?.action) {
             ACTION_TOGGLE -> {
                 PlaybackControl.onTogglePause?.invoke()
@@ -102,6 +140,8 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        PlaybackControl.castDeviceName = ""
+        updateCastLocks()
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -146,7 +186,11 @@ class PlaybackService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(PlaybackControl.title.ifBlank { "MyPlayer" })
-            .setContentText(if (playing) getString(R.string.player_now_playing) else getString(R.string.player_paused))
+            .setContentText(
+                if (PlaybackControl.castActive) getString(R.string.player_casting_to, PlaybackControl.castDeviceName)
+                else if (playing) getString(R.string.player_now_playing)
+                else getString(R.string.player_paused)
+            )
             .setContentIntent(openPlayerIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)

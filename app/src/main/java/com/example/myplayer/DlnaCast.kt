@@ -192,6 +192,13 @@ class DlnaMediaServer(
 ) {
     private var serverSocket: ServerSocket? = null
     @Volatile private var subtitleBytesCache: ByteArray? = null
+    /** 接收端来取过字幕没有：投屏后一直没取 = 接收端不支持外挂字幕，
+     *  界面据此提示，而不是让用户以为是我们没推。 */
+    @Volatile var subtitleFetched = false
+        private set
+    /** 字幕完整地址（start 后由调用方填）：媒体响应头 CaptionInfo.sec 用，
+     *  三星等接收端靠这个头找字幕，不看 DIDL。 */
+    @Volatile var subtitleUrl: String? = null
 
     /** 字幕统一转 UTF-8 再发：国内 srt 很多是 GBK 编码，接收端按 UTF-8 解
      *  会乱码甚至整条不显示。先严格按 UTF-8 试解，失败按 GB18030 解。 */
@@ -291,7 +298,10 @@ class DlnaMediaServer(
         // （VLC 内核的投屏器尤其）不解析 DIDL 里的字幕声明，而是按媒体地址
         // 把扩展名换成 .srt 自己去取；以前媒体是无扩展名的 /media，猜不到。
         val isSubtitle = path.startsWith("/subtitle") || path.endsWith(".srt", ignoreCase = true)
-        if (isSubtitle) Log.i("MyPlayerCast", "subtitle request $method $path range=$rangeHeader")
+        if (isSubtitle) {
+            subtitleFetched = true
+            Log.i("MyPlayerCast", "subtitle request $method $path range=$rangeHeader")
+        }
         val total = if (isSubtitle) (subtitleBytes()?.size?.toLong() ?: -1L) else mediaLength()
         if (total < 0 || (isSubtitle && subtitleFile == null)) {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
@@ -329,8 +339,14 @@ class DlnaMediaServer(
             append("Content-Length: $length\r\n")
             append("Accept-Ranges: bytes\r\n")
             if (partial) append("Content-Range: bytes $start-$end/$total\r\n")
-            append("transferMode.dlna.org: Streaming\r\n")
-            append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
+            if (isSubtitle) {
+                append("transferMode.dlna.org: Interactive\r\n")
+            } else {
+                append("transferMode.dlna.org: Streaming\r\n")
+                append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
+                // 三星系接收端从媒体响应头找字幕（getCaptionInfo.sec 机制）
+                subtitleUrl?.let { append("CaptionInfo.sec: $it\r\n") }
+            }
             append("Connection: close\r\n\r\n")
         }
         out.write(header.toByteArray(Charsets.UTF_8))
@@ -401,8 +417,9 @@ object DlnaSoap {
         // 非三星接收端（含 VLC 内核投屏器）直接忽略，字幕就不显示。
         val subtitleRes = if (subtitleUrl != null) {
             val u = xmlEscape(subtitleUrl)
-            """<res protocolInfo="http-get:*:text/srt:*">$u</res>""" +
+            """<res protocolInfo="http-get:*:text/srt:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000">$u</res>""" +
                 """<res protocolInfo="http-get:*:application/x-subrip:*">$u</res>""" +
+                """<res protocolInfo="http-get:*:text/plain:*">$u</res>""" +
                 """<sec:CaptionInfoEx sec:type="srt">$u</sec:CaptionInfoEx>""" +
                 """<sec:CaptionInfo sec:type="srt">$u</sec:CaptionInfo>""" +
                 """<pv:subtitleFileUri pv:subtitleFileType="srt">$u</pv:subtitleFileUri>"""

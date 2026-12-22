@@ -313,6 +313,8 @@ fun PlayerScreen(
                     server?.stop()
                     if (stopped && CastSession.generation == gen) {
                         CastSession.clear()
+                        PlaybackControl.castDeviceName = ""
+                        stopPlaybackService(context)
                     } else if (CastSession.generation == gen) {
                         // Stop 没送达：会话保留待重进处理，推流服务已停
                         CastSession.server.value = null
@@ -662,6 +664,7 @@ fun PlayerScreen(
         val encodedBase = android.net.Uri.encode(baseName)
         val mediaUrl = "http://$ip:${server.port}/media/$encodedBase.$ext"
         val subtitleUrl = if (srt != null) "http://$ip:${server.port}/media/$encodedBase.srt" else null
+        server.subtitleUrl = subtitleUrl
         android.util.Log.i("MyPlayerCast", "startCast name=$name srt=${srt?.absolutePath} mediaUrl=$mediaUrl subtitleUrl=$subtitleUrl")
         // 先 Stop 再推新流：同设备旧会话、退出时没停干净的孤儿流都先停掉，防双流
         // （画面冻结+声音继续就是旧流没停、新流又起）。Stop 失败不阻断，继续推。
@@ -693,6 +696,21 @@ fun PlayerScreen(
         position = startAt
         eofNotice = false
         CastSession.generation++
+        // 投屏保活：前台服务 + WakeLock/WifiLock，息屏/切后台不断流
+        PlaybackControl.castDeviceName = device.name
+        PlaybackControl.title = name
+        PlaybackControl.isPlaying = true
+        startOrUpdatePlaybackService(context)
+        if (srt != null) {
+            // 8 秒后接收端还没来取字幕 = 它不支持外挂字幕，明说，别让用户干等
+            val gen = CastSession.generation
+            scope.launch {
+                delay(8000)
+                if (CastSession.generation == gen && !server.subtitleFetched) {
+                    showGestureHint(context.getString(R.string.player_cast_subtitle_unsupported))
+                }
+            }
+        }
         player.setPaused(true); playing = false
         if (startAt > 3f) {
             delay(1200)
@@ -736,6 +754,8 @@ fun PlayerScreen(
         DlnaSoap.stop(device)
         castServer?.stop()
         CastSession.clear()
+        PlaybackControl.castDeviceName = ""
+        startOrUpdatePlaybackService(context)
         if (resumeAt > 0f) player.seekTo(resumeAt.toDouble())
         player.setPaused(false); playing = true
     }
@@ -810,6 +830,8 @@ fun PlayerScreen(
                     eofNotice = true
                     val srv = castServer
                     CastSession.clear()
+                    PlaybackControl.castDeviceName = ""
+                    startOrUpdatePlaybackService(context)
                     srv?.stop()
                     if (peakPos > 0f) player.seekTo(peakPos.toDouble())
                     position = peakPos
@@ -879,9 +901,15 @@ fun PlayerScreen(
     // displayName 必须进 key：它异步查回（S2 挪 IO 后），不进 key 通知标题会停在数字 ID
     LaunchedEffect(playing, uri, displayName) {
         PlaybackControl.title = displayName
-        PlaybackControl.isPlaying = playing
+        // 投屏中本地是暂停的，通知状态以接收端为准
+        PlaybackControl.isPlaying = playing || castPlaying
         startOrUpdatePlaybackService(context)
         onPlayingChanged(playing)
+    }
+    LaunchedEffect(castDevice, castPlaying) {
+        PlaybackControl.castDeviceName = castDevice?.name ?: ""
+        PlaybackControl.isPlaying = playing || castPlaying
+        if (castDevice != null) startOrUpdatePlaybackService(context)
     }
     // 同上：初始化时 displayName 多半还是数字 ID，mkv/webm 强制软解判断落空；
     // 真实文件名查回后补设一次（一般在加载完成前，解码器切换无感）
@@ -1073,7 +1101,16 @@ fun PlayerScreen(
             applyVideoFilters()
             applyAudioFilters()
         }
-        onDispose { player.onEofReached = null; player.onFileLoaded = null; onBackgroundAudioChanged(false); saveHistory(); player.release(); PlaybackControl.clear(); stopPlaybackService(context) }
+        onDispose {
+            player.onEofReached = null; player.onFileLoaded = null; onBackgroundAudioChanged(false); saveHistory(); player.release()
+            // 切集时这个 onDispose 也跑：投屏中停服务会和重启动竞态、保活失效，
+            // 投屏还在就只清本地回调，服务留着保活推流
+            if (CastSession.device.value == null) {
+                PlaybackControl.clear(); stopPlaybackService(context)
+            } else {
+                PlaybackControl.onTogglePause = null; PlaybackControl.onNext = null; PlaybackControl.onPrev = null
+            }
+        }
     }
 
     // 同名字幕自动加载：切到新视频后，在后台扫已设的字幕文件夹，找到同名的就自动加载（只加载一个；中途手动关掉不会再加回来）
