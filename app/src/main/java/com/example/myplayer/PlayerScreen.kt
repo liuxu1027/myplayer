@@ -171,15 +171,23 @@ fun PlayerScreen(
     // 否则连播切集后通知栏/播放按钮会显示已暂停（上一集播完时被设成 false）。
     var playing by remember(uri) { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
-    // DLNA 投屏：选设备弹窗、已连接设备、本地推流服务、电视进度
+    // DLNA 投屏：弹窗/搜索是页面状态；会话状态（设备/推流服务/进度）委托给
+    // CastSession 单例，退出播放页不清零（见 DlnaCast.kt），界面永远如实显示
     var castDialogVisible by remember { mutableStateOf(false) }
     var castDevices by remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
     var castSearching by remember { mutableStateOf(false) }
-    var castDevice by remember { mutableStateOf<DlnaDevice?>(null) }
-    var castServer by remember { mutableStateOf<DlnaMediaServer?>(null) }
-    var castPlaying by remember { mutableStateOf(false) }
-    var castPosition by remember { mutableFloatStateOf(0f) }
+    var castDevice by CastSession.device
+    var castServer by CastSession.server
+    var castPlaying by CastSession.playing
+    var castPosition by CastSession.position
     var castMessage by remember { mutableStateOf("") }
+    // 接收端不支持 Pause 时的兜底：Stop 停住并记住位置，继续时重新推流+Seek
+    var castMediaUrl by CastSession.mediaUrl
+    var castSubtitleUrl by CastSession.subtitleUrl
+    var castMime by CastSession.mime
+    var castPausedAt by CastSession.pausedAt
+    var castUri by CastSession.uri
+    var castTitle by CastSession.title
     // 锁屏：锁定后隐藏全部控制栏、手势层不响应，只留小解锁按钮，防换手误触。
     // 不按 uri 记住：连播切集不自动解锁（锁着看下一集正是使用场景）；退出播放器重进才重置。
     var locked by remember { mutableStateOf(false) }
@@ -285,16 +293,34 @@ fun PlayerScreen(
     var bassGain by remember { mutableFloatStateOf(playerPrefs.getString("bass-gain", "0")?.toFloatOrNull() ?: 0f) }
     var trebleGain by remember { mutableFloatStateOf(playerPrefs.getString("treble-gain", "0")?.toFloatOrNull() ?: 0f) }
     val scope = rememberCoroutineScope()
-    // 投屏中每 2 秒问电视进度；退出播放页停推流服务（电视端 Stop 在断开按钮里发）
-    LaunchedEffect(castDevice) {
-        val device = castDevice ?: return@LaunchedEffect
-        while (true) {
-            DlnaSoap.positionInfo(device)?.let { (pos, _) -> castPosition = pos }
-            delay(2000)
-        }
-    }
+    // 退出播放页（composition 销毁）才停投屏：息屏/切后台/PiP 都不销毁
+    // composition，不受影响；切集只是 uri 变化，也不走这里。
+    // 以前这里只停本地推流服务、不给接收端发 Stop，电脑端继续播、重进显示
+    // 未连接、再投屏双流。现在发 Stop，成功才清会话；失败保留会话，
+    // 重进播放页如实显示已连接，可断开或重新投屏（重新投屏先 Stop 旧流）。
     DisposableEffect(Unit) {
-        onDispose { castServer?.stop() }
+        onDispose {
+            val device = CastSession.device.value
+            val server = CastSession.server.value
+            if (device == null) {
+                server?.stop()
+                if (server != null) CastSession.clear()
+            } else {
+                val gen = CastSession.generation
+                // composition 已销毁，scope 随之取消；用独立协程发 Stop
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    val stopped = DlnaSoap.stop(device)
+                    server?.stop()
+                    if (stopped && CastSession.generation == gen) {
+                        CastSession.clear()
+                    } else if (CastSession.generation == gen) {
+                        // Stop 没送达：会话保留待重进处理，推流服务已停
+                        CastSession.server.value = null
+                        CastSession.playing.value = false
+                    }
+                }
+            }
+        }
     }
     var gestureHint by remember { mutableStateOf("") }
     // Hint category for the keep-visible logic, kept separate from the display text
@@ -573,6 +599,7 @@ fun PlayerScreen(
     val latestDuration by rememberUpdatedState(duration)
     val latestQueue by rememberUpdatedState(queue)
     val latestOnSelectMedia by rememberUpdatedState(onSelectMedia)
+    val latestCastDevice by rememberUpdatedState(castDevice)
     var eofNotice by remember(uri) { mutableStateOf(false) }
     var eofHandledForUri by remember(uri) { mutableStateOf(false) }
     // END_FILE and eof-reached can report the same ending through separate paths.
@@ -582,13 +609,244 @@ fun PlayerScreen(
         eofHandledForUri = true
         playing = false
         eofNotice = true
-        val idx = latestQueue.indexOf(uri)
+        val idx = latestQueue.indexOf(latestUri)
         if (idx >= 0 && idx < latestQueue.lastIndex) {
             latestOnSelectMedia(latestQueue[idx + 1])
         } else {
             showGestureHint(context.getString(R.string.player_playback_ended))
         }
     }
+    // ---- DLNA 投屏：推流/暂停/断开共用逻辑（弹窗选设备、切集跟随、重投都走 startCast）----
+    // 名字/真实路径/mime 现查，不依赖 displayName/realPath/mediaMime 的异步状态：
+    // 切集跟随时那几个状态还没查回新一集的值。
+    suspend fun startCast(device: DlnaDevice, forUri: String, startAt: Float): Boolean {
+        castMessage = ""
+        val ip = DlnaDiscovery.localIpv4()
+        if (ip == null) {
+            castMessage = context.getString(R.string.player_cast_no_lan)
+            return false
+        }
+        val resolved = withContext(Dispatchers.IO) {
+            val name = runCatching {
+                context.contentResolver.query(android.net.Uri.parse(forUri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+            val path = runCatching {
+                context.contentResolver.query(android.net.Uri.parse(forUri), arrayOf(android.provider.MediaStore.MediaColumns.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+            val type = runCatching { context.contentResolver.getType(android.net.Uri.parse(forUri)) }.getOrNull()
+            Triple(name, path, type)
+        }
+        val name = resolved.first?.removeSuffix(".myhide")?.takeIf { it.isNotBlank() }
+            ?: forUri.substringAfterLast('/').substringBefore('?').removeSuffix(".myhide")
+                .ifBlank { context.getString(R.string.player_media_playback) }
+        val path = resolved.second?.takeIf { it.isNotBlank() }
+            ?: android.net.Uri.decode(forUri).removePrefix("file://")
+        val mime = dlnaMimeFor(name, resolved.third.orEmpty())
+        // 同名 srt 找不到时（真实路径查不到/字幕在字幕文件夹里），用手机当前
+        // 已加载的外挂字幕缓存文件——就是手机上正显示的那份。切集跟随时
+        // externalSubtitleName 已按新 uri 重置为空，不会误推上一集的字幕。
+        val srt = findSameNameSrt(path) ?: if (
+            forUri == uri && externalSubtitleName.endsWith(".srt", ignoreCase = true)
+        ) {
+            java.io.File(context.cacheDir, "external_subtitle.srt").takeIf { it.isFile }
+        } else null
+        val server = DlnaMediaServer(context, forUri, path, mime, srt)
+        if (!server.start()) return false
+        // 媒体与字幕同名同目录（/media/片名.mp4 + /media/片名.srt）：不解析
+        // DIDL 字幕声明的接收端（VLC 内核投屏器）会按媒体地址换扩展名猜字幕，
+        // 以前媒体是无扩展名的 /media、字幕是 /subtitle.srt，怎么猜都猜不到。
+        val baseName = name.substringBeforeLast('.', name).ifBlank { "media" }
+        val ext = name.substringAfterLast('.', "").lowercase()
+            .filter { it.isLetterOrDigit() }
+            .takeIf { it.length in 2..5 } ?: "mp4"
+        val encodedBase = android.net.Uri.encode(baseName)
+        val mediaUrl = "http://$ip:${server.port}/media/$encodedBase.$ext"
+        val subtitleUrl = if (srt != null) "http://$ip:${server.port}/media/$encodedBase.srt" else null
+        android.util.Log.i("MyPlayerCast", "startCast name=$name srt=${srt?.absolutePath} mediaUrl=$mediaUrl subtitleUrl=$subtitleUrl")
+        // 先 Stop 再推新流：同设备旧会话、退出时没停干净的孤儿流都先停掉，防双流
+        // （画面冻结+声音继续就是旧流没停、新流又起）。Stop 失败不阻断，继续推。
+        val oldDevice = castDevice
+        val oldServer = castServer
+        if (oldDevice != null && oldDevice.avTransportControlUrl != device.avTransportControlUrl) {
+            DlnaSoap.stop(oldDevice)
+        }
+        DlnaSoap.stop(device)
+        val ok = DlnaSoap.setUriAndPlay(device, mediaUrl, name, mime, subtitleUrl)
+        if (!ok) {
+            // 接收端已被 Stop，旧会话不存在了，会话状态一并清掉保持如实
+            server.stop()
+            oldServer?.stop()
+            CastSession.clear()
+            return false
+        }
+        if (oldServer !== server) oldServer?.stop()
+        castServer = server
+        castDevice = device
+        castMediaUrl = mediaUrl
+        castSubtitleUrl = subtitleUrl
+        castMime = mime
+        castPausedAt = null
+        castUri = forUri
+        castTitle = name
+        castPlaying = true
+        castPosition = startAt
+        position = startAt
+        eofNotice = false
+        CastSession.generation++
+        player.setPaused(true); playing = false
+        if (startAt > 3f) {
+            delay(1200)
+            DlnaSoap.seek(device, startAt)
+        }
+        return true
+    }
+
+    suspend fun toggleCastPlay(device: DlnaDevice) {
+        if (castPlaying) {
+            val sent = DlnaSoap.pause(device)
+            delay(600)
+            val state = DlnaSoap.transportState(device)
+            if (sent && state != "PLAYING") {
+                castPlaying = false
+            } else {
+                // 接收端拒绝/忽略 Pause（如 VLC 内核投屏器）：Stop 兜底停住
+                castPausedAt = DlnaSoap.positionInfo(device)?.first ?: castPosition
+                castPosition = castPausedAt ?: castPosition
+                position = castPosition
+                DlnaSoap.stop(device)
+                castPlaying = false
+            }
+        } else {
+            val resumeAt = castPausedAt
+            if (resumeAt != null) {
+                val url = castMediaUrl
+                if (url != null && DlnaSoap.setUriAndPlay(device, url, castTitle.ifBlank { displayName }, castMime, castSubtitleUrl)) {
+                    castPausedAt = null
+                    castPlaying = true
+                    if (resumeAt > 3f) { delay(1200); DlnaSoap.seek(device, resumeAt) }
+                }
+            } else if (DlnaSoap.play(device)) {
+                castPlaying = true
+            }
+        }
+    }
+
+    suspend fun disconnectCast(device: DlnaDevice) {
+        val resumeAt = castPausedAt ?: DlnaSoap.positionInfo(device)?.first ?: castPosition
+        DlnaSoap.stop(device)
+        castServer?.stop()
+        CastSession.clear()
+        if (resumeAt > 0f) player.seekTo(resumeAt.toDouble())
+        player.setPaused(false); playing = true
+    }
+
+    // 投屏中每秒问接收端进度并同步进 position：底部进度条/时间/历史都读
+    // position，以前轮询只写 castPosition（只显示在顶部投屏条），所以主进度条
+    // 一直停在投屏那一刻。key 带 uri：切集后重跑，handleEofOnce 闭包才是新一集的。
+    LaunchedEffect(castDevice, uri) {
+        val device = castDevice ?: return@LaunchedEffect
+        // 播完判定不能只认 STOPPED+结尾3秒：接收端播完常报 NO_MEDIA_PRESENT
+        //（VLC 内核投屏器就是这类），位置还会归零，上一轮位置未必在结尾3秒内，
+        // 于是电脑断开、手机停在投屏帧不连播。改记本集峰值位置，峰值进结尾
+        // 窗口且状态停了就算播完；状态卡在最后一帧不报停的，峰值贴到结尾
+        // 连续两轮也算。
+        var peakPos = if (castUri == uri) castPosition else 0f
+        var receiverDuration = 0f
+        var seenPlaying = false
+        var lastState: String? = null
+        var endStuckPolls = 0
+        // 位置上报不靠谱的接收端兜底：按 PLAYING 累计秒数估算已播位置
+        val startPeak = peakPos
+        var playingSecs = 0f
+        while (true) {
+            DlnaSoap.positionInfo(device)?.let { (pos, dur) ->
+                if (dur > 0f) receiverDuration = dur
+                // Pause 兜底 Stop 后接收端位置归零，别把进度条拽回 0。
+                if (castPausedAt == null) {
+                    if (pos > peakPos) { peakPos = pos; seenPlaying = true }
+                    castPosition = pos
+                    // 切集跟随完成前 castUri 还是上一集，别把旧位置写进新一集进度条
+                    if (!scrubbing && castUri == uri) position = pos
+                }
+            }
+            val state = DlnaSoap.transportState(device)
+            if (state != lastState) {
+                android.util.Log.i("MyPlayerCast", "transportState $lastState -> $state peak=$peakPos castPos=$castPosition duration=$duration receiverDuration=$receiverDuration")
+                lastState = state
+            }
+            // 时长：接收端报的与本地接近就用接收端的（切集跟随时本地 duration
+            // 还可能是上一集的），差太多说明接收端报的不靠谱，用本地的。
+            val total = when {
+                receiverDuration > 0f && (duration <= 0f ||
+                    kotlin.math.abs(receiverDuration - duration) <= maxOf(15f, duration * 0.1f)) -> receiverDuration
+                duration > 0f -> duration
+                else -> receiverDuration
+            }
+            val endWindow = minOf(10f, maxOf(3f, total * 0.02f))
+            val effectivePeak = maxOf(peakPos, startPeak + playingSecs)
+            val nearEnd = total > 0f && effectivePeak >= total - endWindow
+            val stopped = state == "STOPPED" || state == "NO_MEDIA_PRESENT"
+            when (state) {
+                "PLAYING" -> {
+                    seenPlaying = true
+                    playingSecs += 1f
+                    endStuckPolls = 0
+                    if (!castPlaying && castPausedAt == null) castPlaying = true
+                }
+                "PAUSED_PLAYBACK" -> if (castPlaying && !nearEnd) castPlaying = false
+            }
+            val finished = castPausedAt == null && castUri == uri && seenPlaying && nearEnd &&
+                (stopped || (castPlaying && total > 0f && peakPos >= total - 1.5f && state != "PLAYING" && ++endStuckPolls >= 2))
+            if (finished) {
+                android.util.Log.i("MyPlayerCast", "receiver finished ep peak=$peakPos total=$total state=$state, advance")
+                castPlaying = false
+                val idx = latestQueue.indexOf(latestUri)
+                if (idx >= 0 && idx < latestQueue.lastIndex) {
+                    // 跟本地播完一样切下一集，切集跟随把新一集推过去，界面同步
+                    handleEofOnce()
+                } else {
+                    // 最后一集播完：清会话，手机停在结尾，不再假装还连着
+                    eofHandledForUri = true
+                    eofNotice = true
+                    val srv = castServer
+                    CastSession.clear()
+                    srv?.stop()
+                    if (peakPos > 0f) player.seekTo(peakPos.toDouble())
+                    position = peakPos
+                    playing = false
+                    player.setPaused(true)
+                    showGestureHint(context.getString(R.string.player_playback_ended))
+                }
+                break
+            }
+            if (stopped && castPlaying && castPausedAt == null && castUri == uri && seenPlaying) {
+                // 接收端在非结尾处停了（电脑端手动停/断流）：图标如实变未播放，
+                // 会话保留，用户可断开续播或重新投屏，不自动切集。
+                castPlaying = false
+            }
+            delay(1000)
+        }
+    }
+
+    // 切集跟随：投屏中在手机上切上一集/下一集（或接收端播完自动切），
+    // 把新一集推给同一设备，手机本地保持暂停。首次进入播放页不算切集：
+    // 退出时 Stop 失败保留的会话，重进时不自动开投，界面显示已连接由用户处理。
+    var castFollowArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(uri) {
+        if (!castFollowArmed) {
+            castFollowArmed = true
+            if (castDevice != null) { playing = false; player.setPaused(true) }
+            return@LaunchedEffect
+        }
+        val device = castDevice ?: return@LaunchedEffect
+        if (castUri == uri) return@LaunchedEffect
+        player.setPaused(true); playing = false
+        position = 0f; castPosition = 0f
+        if (!startCast(device, uri, 0f)) {
+            showGestureHint(context.getString(R.string.player_cast_failed))
+        }
+    }
+
     // 播放历史只在暂停/切歌/退出时写一次，不再每秒重建 JSON 写盘；
     // updated 字段用于按更新时间排序（最新在前），不再是摆设
     val saveHistory = {
@@ -701,6 +959,9 @@ fun PlayerScreen(
         // CA 证书包已在 App 启动时后台预拼，这里同步初始化不卡且无竞态
         initState = if (player.initialize(context)) 1 else 2
         if (initState == 1) {
+            // 投屏会话在（切集跟随中或退出 Stop 失败保留）：本地从暂停起步，
+            // 免得新一集在手机上先出声、跟随推流成功才暂停
+            if (CastSession.device.value != null) player.setPaused(true)
             // 播到结尾：JNI 事件循环回调（MpvPlayer.onEofReached，另一侧改造中）
             player.onEofReached = { handleEofOnce() }
             // 通知栏控制回调（前台服务调回这里；退出播放器时在 onDispose 里清掉）
@@ -708,16 +969,22 @@ fun PlayerScreen(
             PlaybackControl.onTogglePause = {
                 // 读 PlaybackControl.isPlaying 而不是 latestPlaying：通知栏点按不走重组，
                 // latestPlaying 可能还是旧值，图标会跟实际状态反着；isPlaying 是同步改的普通变量。
-                val wasPlaying = PlaybackControl.isPlaying
-                PlaybackControl.isPlaying = !wasPlaying
-                if (wasPlaying) { player.setPaused(true); playing = false } else { player.setPaused(false); playing = true }
+                val castDev = CastSession.device.value
+                if (castDev != null) {
+                    // 投屏中通知栏暂停/继续遥控接收端，别把手机本地播放放出来双声
+                    scope.launch { toggleCastPlay(castDev) }
+                } else {
+                    val wasPlaying = PlaybackControl.isPlaying
+                    PlaybackControl.isPlaying = !wasPlaying
+                    if (wasPlaying) { player.setPaused(true); playing = false } else { player.setPaused(false); playing = true }
+                }
             }
             PlaybackControl.onNext = {
-                val idx = latestQueue.indexOf(uri)
+                val idx = latestQueue.indexOf(latestUri)
                 if (idx >= 0 && idx < latestQueue.lastIndex) latestOnSelectMedia(latestQueue[idx + 1])
             }
             PlaybackControl.onPrev = {
-                val idx = latestQueue.indexOf(uri)
+                val idx = latestQueue.indexOf(latestUri)
                 if (idx > 0) latestOnSelectMedia(latestQueue[idx - 1])
             }
             // mpv.conf 编辑器（MainActivity 侧）与播放器共用此文件；不存在时跳过
@@ -867,6 +1134,7 @@ fun PlayerScreen(
             // 先注册回调再发起加载，避免较快加载的本地文件错过 FILE_LOADED。
             player.onFileLoaded = { fileLoaded = true }
             player.play(uri)
+            if (castDevice != null) { player.setPaused(true); playing = false }
         }
         var lastPersistMs = 0L
         var lastReportedAspect = 0f
@@ -886,14 +1154,15 @@ fun PlayerScreen(
             buffering = isNetworkSource && player.stringProperty("paused-for-cache") == "yes"
             bufferingPercent = if (buffering) player.numericProperty("cache-buffering-state").toInt().coerceIn(0, 100) else 0
             if (p >= 0.0) {
-                // 拖进度条期间不覆盖滑块位置，否则每秒被轮询拽回去
-                if (!scrubbing) position = p.toFloat().coerceAtMost(duration)
+                // 拖进度条期间不覆盖滑块位置，否则每秒被轮询拽回去；
+                // 投屏中 position 由接收端轮询喂（见投屏轮询），mpv 是暂停的别覆盖
+                if (!scrubbing && castDevice == null) position = p.toFloat().coerceAtMost(duration)
                 // 播放进度每 5 秒落盘一次，不再每秒写 SharedPreferences
                 val now = System.currentTimeMillis()
                 if (now - lastPersistMs >= 5000L) {
                     lastPersistMs = now
                     val persistEdit = context.getSharedPreferences("recent_playback", android.content.Context.MODE_PRIVATE).edit()
-                        .putString("uri", uri).putFloat("position", p.toFloat())
+                        .putString("uri", uri).putFloat("position", if (castDevice != null) castPosition else p.toFloat())
                     if (!displayName.all { it.isDigit() }) persistEdit.putString("name", displayName)
                     persistEdit
                         .putFloat("duration", if (d > 0.0) d.toFloat() else duration).apply()
@@ -934,7 +1203,7 @@ fun PlayerScreen(
                 val fresh = player.tracks()
                 if (fresh != tracks) tracks = fresh
             }
-            if (abStart >= 0f && abEnd > abStart && position >= abEnd) player.seekTo(abStart.toDouble())
+            if (castDevice == null && abStart >= 0f && abEnd > abStart && position >= abEnd) player.seekTo(abStart.toDouble())
             // 定时倒计时显示：每秒刷新剩余秒数
             if (timerActive && timerEndMs > 0L) {
                 timerRemainingSec = ((timerEndMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L).toInt()
@@ -970,9 +1239,10 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, playing, infoPanelVisible, moreExpanded, scrubbing) {
+    LaunchedEffect(controlsVisible, playing, infoPanelVisible, moreExpanded, scrubbing, castDialogVisible) {
         // 拖进度条期间不自动隐藏，否则松手事件丢了、预览框会赖在画面上
-        if (controlsVisible && playing && !infoPanelVisible && !moreExpanded && !scrubbing) {
+        // 投屏弹窗开着也不自动隐藏：弹窗独立于控制层（见下方），控制栏别在弹窗底下消失
+        if (controlsVisible && playing && !infoPanelVisible && !moreExpanded && !scrubbing && !castDialogVisible) {
             delay(4500)
             controlsVisible = false
         }
@@ -1163,7 +1433,14 @@ fun PlayerScreen(
                     // 抽帧协程永久空转、下次拖动从脏值起跳。只要拖动预览出现过就在此落定并复位。
                     if (seekPreview >= 0f) {
                         if (dragOffset != 0f) {
-                            player.seekTo((latestPosition + dragOffset).coerceIn(0f, latestDuration).toDouble())
+                            val target = (latestPosition + dragOffset).coerceIn(0f, latestDuration)
+                            val castDev = latestCastDevice
+                            if (castDev != null) {
+                                castPosition = target; position = target
+                                scope.launch { DlnaSoap.seek(castDev, target) }
+                            } else {
+                                player.seekTo(target.toDouble())
+                            }
                         }
                         dragOffset = 0f
                         seekPreview = -1f
@@ -1465,26 +1742,25 @@ fun PlayerScreen(
                     FloatingPlayerButton("▤", stringResource(R.string.player_subtitles)) { subtitleSettingsVisible = true; controlsVisible = true }
                     FloatingPlayerButton("📡", stringResource(R.string.player_cast)) {
                         controlsVisible = true
-                        if (castDevice == null) {
-                            castDialogVisible = true
-                            castDevices = emptyList()
-                            castSearching = true
-                            castMessage = ""
-                            scope.launch {
-                                DlnaDiscovery.search(context) { device ->
-                                    if (castDevices.none { it.avTransportControlUrl == device.avTransportControlUrl }) {
-                                        castDevices = castDevices + device
-                                    }
+                        // 已连接时也能打开：换设备/重新投屏，startCast 会先 Stop 旧流
+                        castDialogVisible = true
+                        castDevices = emptyList()
+                        castSearching = true
+                        castMessage = ""
+                        scope.launch {
+                            DlnaDiscovery.search(context) { device ->
+                                if (castDevices.none { it.avTransportControlUrl == device.avTransportControlUrl }) {
+                                    castDevices = castDevices + device
                                 }
-                                castSearching = false
                             }
+                            castSearching = false
                         }
                     }
                     FloatingPlayerButton("🔒", stringResource(R.string.player_lock_screen)) {
                         locked = true
                         controlsVisible = false
                         moreExpanded = false; moreSub = null
-                        infoPanelVisible = false; subtitleSettingsVisible = false
+                        infoPanelVisible = false; subtitleSettingsVisible = false; castDialogVisible = false
                         pictureSettingsVisible = false; activeTool = null
                     }
                 }
@@ -1503,99 +1779,16 @@ fun PlayerScreen(
                         Text(
                             if (castPlaying) "⏸" else "▶", color = Color.White, fontSize = 18.sp,
                             modifier = Modifier.clickable {
-                                scope.launch {
-                                    if (castPlaying) DlnaSoap.pause(device) else DlnaSoap.play(device)
-                                    castPlaying = !castPlaying
-                                }
+                                scope.launch { toggleCastPlay(device) }
                             }.padding(4.dp)
                         )
                         Text(
                             stringResource(R.string.player_cast_stop), color = Color.White, fontSize = 13.sp,
                             modifier = Modifier.clickable {
-                                scope.launch {
-                                    val resumeAt = DlnaSoap.positionInfo(device)?.first ?: castPosition
-                                    DlnaSoap.stop(device)
-                                    castServer?.stop(); castServer = null
-                                    castDevice = null; castPlaying = false
-                                    if (resumeAt > 0f) player.seekTo(resumeAt.toDouble())
-                                    player.setPaused(false); playing = true
-                                }
+                                scope.launch { disconnectCast(device) }
                             }.padding(4.dp)
                         )
                     }
-                }
-
-                if (castDialogVisible) {
-                    AlertDialog(
-                        onDismissRequest = { castDialogVisible = false },
-                        title = { Text(stringResource(R.string.player_cast_title)) },
-                        text = {
-                            Column {
-                                if (castSearching) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        CircularProgressIndicator(Modifier.size(18.dp))
-                                        Text(stringResource(R.string.player_cast_searching))
-                                    }
-                                } else if (castDevices.isEmpty()) {
-                                    Text(stringResource(R.string.player_cast_none))
-                                }
-                                castDevices.forEach { device ->
-                                    Text(
-                                        "📺 ${device.name}",
-                                        modifier = Modifier.fillMaxWidth().clickable {
-                                            castDialogVisible = false
-                                            scope.launch {
-                                                val ip = DlnaDiscovery.localIpv4()
-                                                if (ip == null) {
-                                                    castMessage = context.getString(R.string.player_cast_no_lan)
-                                                    castDialogVisible = true
-                                                    return@launch
-                                                }
-                                                val mime = dlnaMimeFor(displayName, mediaMime)
-                                                val srt = findSameNameSrt(realPath)
-                                                val server = DlnaMediaServer(context, uri, realPath, mime, srt)
-                                                if (!server.start()) {
-                                                    castMessage = context.getString(R.string.player_cast_failed)
-                                                    castDialogVisible = true
-                                                    return@launch
-                                                }
-                                                val mediaUrl = "http://$ip:${server.port}/media"
-                                                val subtitleUrl = if (srt != null) "http://$ip:${server.port}/subtitle.srt" else null
-                                                val ok = DlnaSoap.setUriAndPlay(device, mediaUrl, displayName, mime, subtitleUrl)
-                                                if (!ok) {
-                                                    server.stop()
-                                                    castMessage = context.getString(R.string.player_cast_failed)
-                                                    castDialogVisible = true
-                                                    return@launch
-                                                }
-                                                castServer = server
-                                                castDevice = device
-                                                castPlaying = true
-                                                castPosition = position
-                                                if (position > 3f) {
-                                                    delay(1200)
-                                                    DlnaSoap.seek(device, position)
-                                                }
-                                                player.setPaused(true); playing = false
-                                            }
-                                        }.padding(vertical = 12.dp)
-                                    )
-                                }
-                                if (castMessage.isNotEmpty()) {
-                                    Text(castMessage, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                                }
-                                if (dlnaCompatRisky(displayName)) {
-                                    Text(stringResource(R.string.player_cast_compat_hint), fontSize = 12.sp)
-                                }
-                                Text(stringResource(R.string.player_cast_subtitle_hint), fontSize = 12.sp)
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { castDialogVisible = false }) {
-                                Text(stringResource(R.string.player_close))
-                            }
-                        }
-                    )
                 }
 
                 if (initState == 2) {
@@ -1659,8 +1852,12 @@ fun PlayerScreen(
                                 modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = .45f)).clickable(enabled = queueIndex > 0) { onSelectMedia(queue[queueIndex - 1]) }.padding(12.dp))
                         }
                         Box(Modifier.size(62.dp).background(Color.Black.copy(alpha = .38f), CircleShape)
-                            .clickable { playing = !playing; player.setPaused(!playing) }, contentAlignment = Alignment.Center) {
-                            Text(if (playing) "Ⅱ" else "▶", color = Color.White, fontSize = 29.sp)
+                            .clickable {
+                                val castDev = castDevice
+                                if (castDev != null) scope.launch { toggleCastPlay(castDev) }
+                                else { playing = !playing; player.setPaused(!playing) }
+                            }, contentAlignment = Alignment.Center) {
+                            Text(if (if (castDevice != null) castPlaying else playing) "Ⅱ" else "▶", color = Color.White, fontSize = 29.sp)
                         }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             Text("|▶", color = Color.White, fontSize = 25.sp,
@@ -1683,7 +1880,15 @@ fun PlayerScreen(
                                 value = if (duration > 0f) position.coerceIn(0f, duration) else 0f,
                                 onValueChange = { if (!scrubbing) scrubPreviewBitmap = null; position = it; scrubbing = true; scrubPreviewTime = it },
                                 onValueChangeFinished = {
-                                    player.seekTo(position.toDouble())
+                                    val castDev = castDevice
+                                    if (castDev != null) {
+                                        castPosition = position
+                                        // 暂停兜底状态下拖动：改记的恢复位置，继续时从这里播
+                                        if (castPausedAt != null) castPausedAt = position
+                                        else scope.launch { DlnaSoap.seek(castDev, position) }
+                                    } else {
+                                        player.seekTo(position.toDouble())
+                                    }
                                     scrubbing = false
                                     scrubPreviewTime = -1f
                                 },
@@ -1749,6 +1954,57 @@ fun PlayerScreen(
                 Text("🔓", color = Color.White, fontSize = 20.sp)
             }
         }
+    }
+
+    // 投屏选设备弹窗：放在控制层 Box 之外（与字幕/画面 SideDialog 同级），
+    // 否则控制栏 4.5 秒自动隐藏会把弹窗一起带走，点屏幕又冒出来
+    if (castDialogVisible && !pipMode) {
+        AlertDialog(
+            onDismissRequest = { castDialogVisible = false },
+            title = { Text(stringResource(R.string.player_cast_title)) },
+            text = {
+                Column {
+                    if (castSearching) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(Modifier.size(18.dp))
+                            Text(stringResource(R.string.player_cast_searching))
+                        }
+                    } else if (castDevices.isEmpty()) {
+                        Text(stringResource(R.string.player_cast_none))
+                    }
+                    castDevices.forEach { device ->
+                        Text(
+                            "📺 ${device.name}",
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                castDialogVisible = false
+                                scope.launch {
+                                    // 已在投同一集时从当前接收端进度续投；暂停兜底时从记的位置
+                                    val startAt = castPausedAt ?: position
+                                    if (!startCast(device, uri, startAt)) {
+                                        if (castMessage.isEmpty()) {
+                                            castMessage = context.getString(R.string.player_cast_failed)
+                                        }
+                                        castDialogVisible = true
+                                    }
+                                }
+                            }.padding(vertical = 12.dp)
+                        )
+                    }
+                    if (castMessage.isNotEmpty()) {
+                        Text(castMessage, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                    }
+                    if (dlnaCompatRisky(displayName)) {
+                        Text(stringResource(R.string.player_cast_compat_hint), fontSize = 12.sp)
+                    }
+                    Text(stringResource(R.string.player_cast_subtitle_hint), fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { castDialogVisible = false }) {
+                    Text(stringResource(R.string.player_close))
+                }
+            }
+        )
     }
 
     if (infoPanelVisible && !pipMode) {
