@@ -246,6 +246,13 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(wrapWithAppLocale(newBase))
     }
 
+    // Manifest 声明了 configChanges，旋转不重建：新配置由系统下发，
+    // 方向等字段实时更新；这里只兜底把所选语言钉回去（见 AppLocale）。
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        reapplyAppLocale(this)
+    }
+
     var playerActive by mutableStateOf(false)
     var pipMode by mutableStateOf(false)
     // 后台播放开着时按 Home 不进画中画，只让音频在后台继续

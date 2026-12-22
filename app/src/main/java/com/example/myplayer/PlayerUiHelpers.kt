@@ -3,6 +3,7 @@ package com.example.myplayer
 import android.app.Activity
 import android.content.ContextWrapper
 import android.os.Build
+import android.util.Log
 import android.view.SurfaceHolder
 import android.view.WindowManager
 import android.content.BroadcastReceiver
@@ -89,7 +90,7 @@ fun formatFileSize(bytes: Long, unknownLabel: String): String {
 fun TopRowItem(icon: String, label: String, state: String, onClick: () -> Unit) {
     Column(
         Modifier.clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = .08f))
+            .background(Color.Black.copy(alpha = .45f))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -102,9 +103,11 @@ fun TopRowItem(icon: String, label: String, state: String, onClick: () -> Unit) 
 
 @Composable
 fun FloatingPlayerButton(icon: String, description: String, onClick: () -> Unit) {
-    // 直接显示图标，不带半透明圆底（48dp 触摸范围不变）
+    // 每个按钮自带深色半透明圆底，浅色画面下也看得清（48dp 触摸范围不变）
     Box(
         Modifier.size(48.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = .45f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -223,21 +226,32 @@ fun SideDialog(
         // 每次重组都读当前窗口尺寸（不 remember）：打开面板时方向已定，
         // 旋转后下一次重组也能跟上。API 30+ 用 currentWindowMetrics，
         // 以下用 Activity decorView 的实际布局尺寸。
+        // #342 仍判竖屏：activity.windowManager 绑的是 attachBaseContext 的
+        // 语言包装 context，currentWindowMetrics 可能按冻结的竖屏配置算。
+        // decorView 是物理布局尺寸，不受配置拷贝影响，优先用它。
+        val decorW = activity?.window?.decorView?.width ?: 0
+        val decorH = activity?.window?.decorView?.height ?: 0
+        val metricsBounds = if (activity != null && Build.VERSION.SDK_INT >= 30)
+            activity.windowManager.currentWindowMetrics.bounds else null
         val windowWidthDp: Float
         val windowHeightDp: Float
-        if (activity != null && Build.VERSION.SDK_INT >= 30) {
-            val bounds = activity.windowManager.currentWindowMetrics.bounds
-            windowWidthDp = bounds.width() / density
-            windowHeightDp = bounds.height() / density
-        } else if (activity != null && activity.window.decorView.width > 0) {
-            windowWidthDp = activity.window.decorView.width / density
-            windowHeightDp = activity.window.decorView.height / density
+        if (decorW > 0 && decorH > 0) {
+            windowWidthDp = decorW / density
+            windowHeightDp = decorH / density
+        } else if (metricsBounds != null) {
+            windowWidthDp = metricsBounds.width() / density
+            windowHeightDp = metricsBounds.height() / density
         } else {
             val dm = context.resources.displayMetrics
             windowWidthDp = dm.widthPixels / density
             windowHeightDp = dm.heightPixels / density
         }
         val isLandscape = windowWidthDp > windowHeightDp
+        // 诊断一行（修好后删）：分清 activity 是否解包成功、各尺寸源谁在撒谎
+        Log.i("MyPlayerPanel", "activity=${activity != null} decor=${decorW}x$decorH " +
+            "metrics=${metricsBounds?.width()}x${metricsBounds?.height()} " +
+            "dm=${context.resources.displayMetrics.widthPixels}x${context.resources.displayMetrics.heightPixels} " +
+            "win=${windowWidthDp}x$windowHeightDp landscape=$isLandscape")
         // 内容限高同时受窗口高度约束：标题+间隔+按钮+内边距约 160dp，
         // 预留出来保证“完成”按钮始终在屏内、内容能滑到底。
         val contentMaxHeight = (windowHeightDp.dp - 160.dp)

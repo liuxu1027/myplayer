@@ -24,8 +24,34 @@ fun wrapWithAppLocale(base: Context): Context {
     if (language != LANGUAGE_ZH && language != LANGUAGE_EN) return base
     val locale = Locale(language)
     Locale.setDefault(locale)
-    val config = Configuration(base.resources.configuration)
+    // 只覆盖 Locale，不要拷贝整份 Configuration：createConfigurationContext
+    // 的 override 会在每次系统配置更新时盖回去，拷贝全字段等于把
+    // orientation/screenWidthDp 等冻在 attach 那一刻（选中文/English 后
+    // 横屏面板走竖屏分支就是这么来的）。空 Configuration 里未设置的字段
+    // 是 undefined，updateFrom 不会覆盖系统值，方向等继续跟系统实时走，
+    // 和双语前一致。fontScale 空配置默认 1.0，必须清零，否则冻结字体缩放。
+    val config = Configuration()
+    config.fontScale = 0f
     config.setLocale(locale)
     config.setLayoutDirection(locale)
     return base.createConfigurationContext(config)
+}
+
+// 配置变化（旋转/分屏/字体缩放）后把所选 Locale 再钉一遍：
+// sparse override 正常情况下系统合并时就会保留 Locale，这里是兜底，
+// 防个别 ROM 在配置更新时把 resources 的 locale 刷回系统语言。
+// 只改 locale 字段，其余字段原样保留新配置。
+fun reapplyAppLocale(context: Context) {
+    val language = readAppLanguage(context)
+    if (language != LANGUAGE_ZH && language != LANGUAGE_EN) return
+    val locale = Locale(language)
+    val current = context.resources.configuration
+    // minSdk 23 没有 Configuration.locales（API 24），用旧字段比语言
+    @Suppress("DEPRECATION")
+    if (current.locale?.language == language) return
+    val config = Configuration(current)
+    config.setLocale(locale)
+    config.setLayoutDirection(locale)
+    @Suppress("DEPRECATION")
+    context.resources.updateConfiguration(config, context.resources.displayMetrics)
 }

@@ -1363,7 +1363,7 @@ fun PlayerScreen(
                 // 左上：平时三颗按钮（倍速/旋转/更多）；点 › 就在同一排展开成一排图标+文字选项（横竖屏一样，像参考图那排），5 秒后自动收回
                 val topRowScroll = rememberScrollState()
                 Row(
-                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp).fillMaxWidth().background(if (moreExpanded) Color.Black.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(14.dp)).padding(horizontal = 6.dp, vertical = 6.dp).horizontalScroll(topRowScroll),
+                    Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 86.dp).fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp).horizontalScroll(topRowScroll),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -1511,7 +1511,7 @@ fun PlayerScreen(
                         val queueIndex = queue.indexOf(uri)
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                             Text("◀|", color = Color.White, fontSize = 25.sp,
-                                modifier = Modifier.clickable(enabled = queueIndex > 0) { onSelectMedia(queue[queueIndex - 1]) }.padding(12.dp))
+                                modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = .45f)).clickable(enabled = queueIndex > 0) { onSelectMedia(queue[queueIndex - 1]) }.padding(12.dp))
                         }
                         Box(Modifier.size(62.dp).background(Color.Black.copy(alpha = .38f), CircleShape)
                             .clickable { playing = !playing; player.setPaused(!playing) }, contentAlignment = Alignment.Center) {
@@ -1519,7 +1519,7 @@ fun PlayerScreen(
                         }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             Text("|▶", color = Color.White, fontSize = 25.sp,
-                                modifier = Modifier.clickable(enabled = queueIndex >= 0 && queueIndex < queue.lastIndex) { onSelectMedia(queue[queueIndex + 1]) }.padding(12.dp))
+                                modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = .45f)).clickable(enabled = queueIndex >= 0 && queueIndex < queue.lastIndex) { onSelectMedia(queue[queueIndex + 1]) }.padding(12.dp))
                         }
                     }
                     // 时间条缩短：时间放两头，进度条夹中间
@@ -1587,9 +1587,9 @@ fun PlayerScreen(
                 }
 
                 Text("‹", color = Color.White, fontSize = 31.sp,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp).clickable { onBack() })
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp).clip(CircleShape).background(Color.Black.copy(alpha = .45f)).clickable { onBack() }.padding(horizontal = 16.dp, vertical = 4.dp))
                 Text(displayName, color = Color.White, fontSize = 14.sp, maxLines = 1,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 54.dp, end = 190.dp, top = 20.dp))
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 66.dp, end = 190.dp, top = 20.dp))
             }
         }
 
