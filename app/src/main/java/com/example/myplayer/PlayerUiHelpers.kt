@@ -3,7 +3,6 @@ package com.example.myplayer
 import android.app.Activity
 import android.content.ContextWrapper
 import android.os.Build
-import android.util.Log
 import android.view.SurfaceHolder
 import android.view.WindowManager
 import android.content.BroadcastReceiver
@@ -247,11 +246,6 @@ fun SideDialog(
             windowHeightDp = dm.heightPixels / density
         }
         val isLandscape = windowWidthDp > windowHeightDp
-        // 诊断一行（修好后删）：分清 activity 是否解包成功、各尺寸源谁在撒谎
-        Log.i("MyPlayerPanel", "activity=${activity != null} decor=${decorW}x$decorH " +
-            "metrics=${metricsBounds?.width()}x${metricsBounds?.height()} " +
-            "dm=${context.resources.displayMetrics.widthPixels}x${context.resources.displayMetrics.heightPixels} " +
-            "win=${windowWidthDp}x$windowHeightDp landscape=$isLandscape")
         // 内容限高同时受窗口高度约束：标题+间隔+按钮+内边距约 160dp，
         // 预留出来保证“完成”按钮始终在屏内、内容能滑到底。
         val contentMaxHeight = (windowHeightDp.dp - 160.dp)

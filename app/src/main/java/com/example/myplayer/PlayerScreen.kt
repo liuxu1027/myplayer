@@ -171,6 +171,15 @@ fun PlayerScreen(
     // 否则连播切集后通知栏/播放按钮会显示已暂停（上一集播完时被设成 false）。
     var playing by remember(uri) { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(true) }
+    // DLNA 投屏：选设备弹窗、已连接设备、本地推流服务、电视进度
+    var castDialogVisible by remember { mutableStateOf(false) }
+    var castDevices by remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
+    var castSearching by remember { mutableStateOf(false) }
+    var castDevice by remember { mutableStateOf<DlnaDevice?>(null) }
+    var castServer by remember { mutableStateOf<DlnaMediaServer?>(null) }
+    var castPlaying by remember { mutableStateOf(false) }
+    var castPosition by remember { mutableFloatStateOf(0f) }
+    var castMessage by remember { mutableStateOf("") }
     // 锁屏：锁定后隐藏全部控制栏、手势层不响应，只留小解锁按钮，防换手误触。
     // 不按 uri 记住：连播切集不自动解锁（锁着看下一集正是使用场景）；退出播放器重进才重置。
     var locked by remember { mutableStateOf(false) }
@@ -276,6 +285,17 @@ fun PlayerScreen(
     var bassGain by remember { mutableFloatStateOf(playerPrefs.getString("bass-gain", "0")?.toFloatOrNull() ?: 0f) }
     var trebleGain by remember { mutableFloatStateOf(playerPrefs.getString("treble-gain", "0")?.toFloatOrNull() ?: 0f) }
     val scope = rememberCoroutineScope()
+    // 投屏中每 2 秒问电视进度；退出播放页停推流服务（电视端 Stop 在断开按钮里发）
+    LaunchedEffect(castDevice) {
+        val device = castDevice ?: return@LaunchedEffect
+        while (true) {
+            DlnaSoap.positionInfo(device)?.let { (pos, _) -> castPosition = pos }
+            delay(2000)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { castServer?.stop() }
+    }
     var gestureHint by remember { mutableStateOf("") }
     // Hint category for the keep-visible logic, kept separate from the display text
     // so localized hint wording can never break it ("" = ordinary timed hint).
@@ -1443,6 +1463,23 @@ fun PlayerScreen(
                     FloatingPlayerButton("◐", stringResource(R.string.player_picture)) { pictureSettingsVisible = true; controlsVisible = true }
                     FloatingPlayerButton("♫", stringResource(R.string.player_audio)) { activeTool = TOOL_AUDIO }
                     FloatingPlayerButton("▤", stringResource(R.string.player_subtitles)) { subtitleSettingsVisible = true; controlsVisible = true }
+                    FloatingPlayerButton("📡", stringResource(R.string.player_cast)) {
+                        controlsVisible = true
+                        if (castDevice == null) {
+                            castDialogVisible = true
+                            castDevices = emptyList()
+                            castSearching = true
+                            castMessage = ""
+                            scope.launch {
+                                DlnaDiscovery.search(context) { device ->
+                                    if (castDevices.none { it.avTransportControlUrl == device.avTransportControlUrl }) {
+                                        castDevices = castDevices + device
+                                    }
+                                }
+                                castSearching = false
+                            }
+                        }
+                    }
                     FloatingPlayerButton("🔒", stringResource(R.string.player_lock_screen)) {
                         locked = true
                         controlsVisible = false
@@ -1452,6 +1489,114 @@ fun PlayerScreen(
                     }
                 }
 
+
+                // 投屏中控制条：设备名、电视进度、暂停/继续、断开（回到手机进度）
+                castDevice?.let { device ->
+                    Row(
+                        Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
+                            .clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("📡 ${device.name}  ${formatTime(castPosition)} / ${formatTime(duration)}", color = Color.White, fontSize = 13.sp)
+                        Text(
+                            if (castPlaying) "⏸" else "▶", color = Color.White, fontSize = 18.sp,
+                            modifier = Modifier.clickable {
+                                scope.launch {
+                                    if (castPlaying) DlnaSoap.pause(device) else DlnaSoap.play(device)
+                                    castPlaying = !castPlaying
+                                }
+                            }.padding(4.dp)
+                        )
+                        Text(
+                            stringResource(R.string.player_cast_stop), color = Color.White, fontSize = 13.sp,
+                            modifier = Modifier.clickable {
+                                scope.launch {
+                                    val resumeAt = DlnaSoap.positionInfo(device)?.first ?: castPosition
+                                    DlnaSoap.stop(device)
+                                    castServer?.stop(); castServer = null
+                                    castDevice = null; castPlaying = false
+                                    if (resumeAt > 0f) player.seekTo(resumeAt.toDouble())
+                                    player.setPaused(false); playing = true
+                                }
+                            }.padding(4.dp)
+                        )
+                    }
+                }
+
+                if (castDialogVisible) {
+                    AlertDialog(
+                        onDismissRequest = { castDialogVisible = false },
+                        title = { Text(stringResource(R.string.player_cast_title)) },
+                        text = {
+                            Column {
+                                if (castSearching) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        CircularProgressIndicator(Modifier.size(18.dp))
+                                        Text(stringResource(R.string.player_cast_searching))
+                                    }
+                                } else if (castDevices.isEmpty()) {
+                                    Text(stringResource(R.string.player_cast_none))
+                                }
+                                castDevices.forEach { device ->
+                                    Text(
+                                        "📺 ${device.name}",
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            castDialogVisible = false
+                                            scope.launch {
+                                                val ip = DlnaDiscovery.localIpv4()
+                                                if (ip == null) {
+                                                    castMessage = context.getString(R.string.player_cast_no_lan)
+                                                    castDialogVisible = true
+                                                    return@launch
+                                                }
+                                                val mime = dlnaMimeFor(displayName, mediaMime)
+                                                val srt = findSameNameSrt(realPath)
+                                                val server = DlnaMediaServer(context, uri, realPath, mime, srt)
+                                                if (!server.start()) {
+                                                    castMessage = context.getString(R.string.player_cast_failed)
+                                                    castDialogVisible = true
+                                                    return@launch
+                                                }
+                                                val mediaUrl = "http://$ip:${server.port}/media"
+                                                val subtitleUrl = if (srt != null) "http://$ip:${server.port}/subtitle.srt" else null
+                                                val ok = DlnaSoap.setUriAndPlay(device, mediaUrl, displayName, mime, subtitleUrl)
+                                                if (!ok) {
+                                                    server.stop()
+                                                    castMessage = context.getString(R.string.player_cast_failed)
+                                                    castDialogVisible = true
+                                                    return@launch
+                                                }
+                                                castServer = server
+                                                castDevice = device
+                                                castPlaying = true
+                                                castPosition = position
+                                                if (position > 3f) {
+                                                    delay(1200)
+                                                    DlnaSoap.seek(device, position)
+                                                }
+                                                player.setPaused(true); playing = false
+                                            }
+                                        }.padding(vertical = 12.dp)
+                                    )
+                                }
+                                if (castMessage.isNotEmpty()) {
+                                    Text(castMessage, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                                }
+                                if (dlnaCompatRisky(displayName)) {
+                                    Text(stringResource(R.string.player_cast_compat_hint), fontSize = 12.sp)
+                                }
+                                Text(stringResource(R.string.player_cast_subtitle_hint), fontSize = 12.sp)
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { castDialogVisible = false }) {
+                                Text(stringResource(R.string.player_close))
+                            }
+                        }
+                    )
+                }
 
                 if (initState == 2) {
                     Text(stringResource(R.string.player_libmpv_init_failed), color = Color.White,
